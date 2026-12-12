@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.History;
 
 namespace PoorMansFeed;
@@ -30,6 +31,9 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
     private readonly TimeProvider _time;
     private readonly RefreshAllRunner? _refreshAll;
     private readonly IRefreshSchedule? _schedule;
+    private readonly IBlobPublisher? _blob;
+    private readonly Func<UserSettings>? _settings;
+    private readonly string _defaultExportFolder;
     private readonly CancellationTokenSource _lifetime = new();
 
     // A history row names a saved feed by its saved name; a key no longer saved shows itself
@@ -77,8 +81,13 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
     private bool _refreshNotePending;
 
     internal SavedFeedsViewModel(ISavedFeedsService? feeds, IUiServices ui, IWorkGate gate, TimeProvider time,
-                                 RefreshAllRunner? refreshAll = null, IRefreshSchedule? schedule = null)
+                                 RefreshAllRunner? refreshAll = null, IRefreshSchedule? schedule = null,
+                                 IBlobPublisher? blob = null, Func<UserSettings>? settings = null,
+                                 string? defaultExportFolder = null)
     {
+        _blob = blob;
+        _settings = settings;
+        _defaultExportFolder = defaultExportFolder ?? "";
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _gate = gate ?? throw new ArgumentNullException(nameof(gate));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -103,6 +112,7 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
         SearchCommand = new AsyncRelayCommand(SearchAsync, CanRun);
         RetireCommand = new AsyncRelayCommand<SavedFeedRow>(RetireAsync, row => row is not null && CanWriteNow());
         RemoveCommand = new AsyncRelayCommand<SavedFeedRow>(RemoveAsync, row => row is not null && CanWriteNow());
+        CopyLinksCommand = new AsyncRelayCommand<SavedFeedRow>(CopyLinksAsync, row => row is not null && CanWriteNow());
         ClearHistoryCommand = new AsyncRelayCommand(ClearHistoryAsync, CanWriteNow);
         RefreshAllCommand = new RelayCommand(PressRefreshAll, CanPressRefreshAll);
 
@@ -250,6 +260,7 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
     public IAsyncRelayCommand SearchCommand { get; }
     public IAsyncRelayCommand<SavedFeedRow> RetireCommand { get; }
     public IAsyncRelayCommand<SavedFeedRow> RemoveCommand { get; }
+    public IAsyncRelayCommand<SavedFeedRow> CopyLinksCommand { get; }
     public IAsyncRelayCommand ClearHistoryCommand { get; }
 
     /// <summary>Starts Refresh all, or while a run is out asks it to stop.</summary>
@@ -350,7 +361,7 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
     // Never on the gate's CanStart: an update or another page's dialog must not disable the page's own runs
     private bool CanRun() => IsAvailable && _gate.IsStarted && !IsWorking && !_disposed && _closeHolds == 0;
 
-    // Retire, Remove and Clear history only: Search and the history filter only read
+    // Retire, Remove, Clear history and Copy links only: Search and the history filter only read
     private bool CanWriteNow() => CanRun() && !_gate.IsRefreshing;
 
     // A gate hold, an update or a page call raises nothing that would enable the button again, so a press gets a line
@@ -473,7 +484,11 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
                     else if (!_refreshNotes.TryGetValue(feed.Key, out var noted) || noted != (feed.LastWriteUtc, feed.Retired))
                         result = null;
                 }
-                SavedFeedRow row = SavedFeedRow.From(feed, result, AsNameOf(feed, _asNames));
+                // The upload follows its result, so a feed changed since the run drops both
+                BlobUploadOutcome? upload = null;
+                if (result is not null)
+                    _refreshAll?.LastUploads.TryGetValue(feed.Key, out upload);
+                SavedFeedRow row = SavedFeedRow.From(feed, result, AsNameOf(feed, _asNames), upload);
                 Feeds.Add(row);
                 _names.TryAdd(row.Key, row.NameText);
             }
@@ -660,7 +675,31 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
                     result = new RetireResult(RetireFailure.WriteFailed, "", [], null, [], null);
                 }
 
-                return (AppText.SavedFeedRetireLine(result, name), result.Failure != RetireFailure.None);
+                string line = AppText.SavedFeedRetireLine(result, name);
+                bool warning = result.Failure != RetireFailure.None;
+                if (warning || _disposed || _closing)
+                    return (line, warning);
+                // The rows show the retire while the upload runs; the press reads them again when it ends
+                if (_blob is { HasUploadLink: true } && result.Files.Count > 0)
+                {
+                    await ReadAllAsync(feeds);
+                    if (_disposed || _closing)
+                        return (line, warning);
+                }
+
+                BlobUploadOutcome? upload;
+                try
+                {
+                    upload = await PageUpload.RunAsync(_blob, PageUpload.RetiredFiles(result.Files),
+                        () => SetAction(AppText.WithUpload(line, AppText.BlobUploading), warning: false), _lifetime.Token);
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                return upload is null ? (line, false)
+                    : (AppText.WithUpload(line, AppText.BlobUploadSentence(upload)), AppText.BlobUploadIsWarning(upload));
             });
     }
 
@@ -693,6 +732,81 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
                 return (AppText.SavedFeedRemoveLine(failure, name), failure != SavedFeedsFailure.None);
             });
     }
+
+    private async Task CopyLinksAsync(SavedFeedRow? row)
+    {
+        if (_feeds is null || row is null || !CanWriteNow())
+            return;
+
+        string name = row.NameText;
+        await PressAsync(AppText.CopyLinksBusy, () => Task.FromResult<bool?>(true),
+            () => CopyLinksCoreAsync(row.Feed, name), readAfter: false);
+    }
+
+    // The links go to the clipboard only: a line counts them and never holds one, as each carries the read link's SAS
+    private async Task<(string Line, bool Warning)?> CopyLinksCoreAsync(SavedFeed feed, string name)
+    {
+        string links;
+        int count;
+        (int TooLong, bool OtherContainer, bool NoUploadLink, bool Untested, int NotUploaded) caution;
+        try
+        {
+            UserSettings? settings = _settings?.Invoke();
+            string text = (settings?.BlobReadLink ?? "").Trim();
+            if (settings is null || text.Length == 0)
+                return (AppText.CopyLinksNoReadLink, true);
+            BlobLinkCheck<BlobReadLink> check = BlobLinks.CheckReadLink(text, _time.GetUtcNow());
+            if (check.Link is not { } link)
+                return (AppText.CopyLinksReadLinkRefused(check.Problem), true);
+            BlobReadLinkMatch match = _blob?.CompareWithUploadLink(link) ?? BlobReadLinkMatch.Different;
+            if (match == BlobReadLinkMatch.Same)
+                return (AppText.CopyLinksSameAsUploadLink, true);
+            if (match == BlobReadLinkMatch.Untested)
+                return (AppText.CopyLinksUntested, true);
+
+            string exportFolder = ExportFolders.Resolve(settings, _defaultExportFolder);
+            IReadOnlyList<string> keys = await Task.Run(() => FortiGateFileKeys(feed, exportFolder));
+            if (keys.Count == 0)
+                return (AppText.CopyLinksNoFortiGateFile(name), true);
+
+            string container = link.ContainerUri.AbsoluteUri;
+            string? current = _blob?.CurrentContainer;
+            bool noUploadLink = _blob is not { HasUploadLink: true };
+            List<string> lines = [.. keys.Select(key => BlobLinks.ConnectorLink(link, key))];
+            links = string.Join('\n', lines);
+            count = lines.Count;
+            caution = (lines.Count(line => line.Length > BlobLinks.ConnectorLinkMaxLength),
+                current is not null && !string.Equals(current, container, StringComparison.Ordinal),
+                noUploadLink,
+                !noUploadLink && current is null,
+                _blob is null ? 0 : keys.Count(key => !_blob.HasUploaded(container, key)));
+        }
+        catch (Exception)
+        {
+            return (AppText.Generic, true);
+        }
+
+        try
+        {
+            await _ui.CopyTextAsync(links);
+        }
+        catch (Exception)
+        {
+            return (AppText.CopyLinksFailed, true);
+        }
+
+        return (AppText.CopyLinksLine(name, count, caution.TooLong, caution.OtherContainer, caution.NoUploadLink,
+                caution.Untested, caution.NotUploaded),
+            AppText.CopyLinksIsWarning(caution.TooLong, caution.OtherContainer, caution.NoUploadLink, caution.Untested,
+                caution.NotUploaded));
+    }
+
+    /// <summary>The FortiGate files of those a publish takes for the feed, in the order it takes them.</summary>
+    internal static IReadOnlyList<string> FortiGateFileKeys(SavedFeed feed, string exportFolder) =>
+        [.. BlobPublisher.SavedFeedFileKeys(exportFolder, feed)
+            .Where(key => key.StartsWith(FortiGatePrefix, StringComparison.Ordinal))];
+
+    private const string FortiGatePrefix = ExportWriter.FortigateFolderName + "/";
 
     private async Task ClearHistoryAsync()
     {
@@ -727,7 +841,7 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
     /// page's lifetime cancelled it; the page then reads the feeds and the current query again.
     /// </summary>
     private async Task PressAsync(string busyLine, Func<Task<bool?>> confirm,
-                                  Func<Task<(string Line, bool Warning)?>> call)
+                                  Func<Task<(string Line, bool Warning)?>> call, bool readAfter = true)
     {
         if (_feeds is not { } feeds)
             return;
@@ -758,7 +872,8 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
                 return;
 
             SetAction(line.Line, line.Warning);
-            await ReadAllAsync(feeds);
+            if (readAfter)
+                await ReadAllAsync(feeds);
         }
         finally
         {
@@ -842,6 +957,7 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
         SearchCommand.NotifyCanExecuteChanged();
         RetireCommand.NotifyCanExecuteChanged();
         RemoveCommand.NotifyCanExecuteChanged();
+        CopyLinksCommand.NotifyCanExecuteChanged();
         ClearHistoryCommand.NotifyCanExecuteChanged();
         RefreshAllCommand.NotifyCanExecuteChanged();
     }

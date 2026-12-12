@@ -41,6 +41,11 @@ public sealed record AppPaths(string DataFolder, string DefaultExportFolder)
     /// <summary>On Windows the DPAPI-protected AbuseIPDB key; on macOS an empty marker beside the key's Keychain item.</summary>
     public string AbuseIpDbKeyPath => Path.Combine(DataFolder, "abuseipdb_key");
 
+    /// <summary>
+    /// On Windows the DPAPI-protected Blob Storage upload link; on macOS an empty marker beside its Keychain item.
+    /// </summary>
+    public string BlobUploadLinkPath => Path.Combine(DataFolder, "blob_upload_link");
+
     /// <summary>The AbuseIPDB rolling list: the addresses recent blacklist downloads listed. Kept until the list is cleared.</summary>
     public string AbuseIpDbDatabasePath => Path.Combine(DataFolder, "abuseipdb.db");
 

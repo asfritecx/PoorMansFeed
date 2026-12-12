@@ -1,4 +1,5 @@
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.History;
 
 namespace PoorMansFeed.Core;
@@ -29,7 +30,7 @@ public sealed record FeedRefreshResult(string Key, FeedKind Kind, FeedRefreshOut
                                        bool Written, int Added, int Removed, int NewUnconfirmed, int NewLarge,
                                        string? FailedFile, IReadOnlyList<string> OldFilesLeft, FeedRecordResult? Record);
 
-public enum RefreshStep { Dataset, Sources, AbuseIpDb, Feeds, Saving }
+public enum RefreshStep { Dataset, Sources, AbuseIpDb, Feeds, Saving, Uploading }
 
 /// <summary>Dataset carries the update's own progress in the Dataset step; FeedKey names the feed just done.</summary>
 public readonly record struct RefreshProgress(RefreshStep Step, int Done, int Total, string? FeedKey, UpdateProgress? Dataset);
@@ -43,12 +44,12 @@ public sealed record SourceRefresh(FeedKind Provider, SourceRefreshState State);
 public sealed record AbuseRefreshDownload(AbuseIpDbFailure Failure, AbuseDownloadResult? Download);
 
 /// <summary>
-/// Dataset, Sources and AbuseIpDb hold only the steps that ran; Feeds are in ordinal key order, one per saved feed.
+/// Dataset, Sources, AbuseIpDb and Uploads (per feed key) hold only the steps that ran; Feeds are in ordinal key order.
 /// SaveFailed: the one save of the stamps failed for a feed or threw, so the result can say it once.
 /// </summary>
 public sealed record RefreshRunResult(bool SavedFeedsAvailable, UpdateResult? Dataset, IReadOnlyList<SourceRefresh> Sources,
                                       AbuseRefreshDownload? AbuseIpDb, IReadOnlyList<FeedRefreshResult> Feeds, bool Cancelled,
-                                      bool SaveFailed);
+                                      bool SaveFailed, IReadOnlyDictionary<string, BlobUploadOutcome>? Uploads = null);
 
 public interface IFeedRefresher
 {

@@ -174,6 +174,79 @@ public sealed class GraphiteThemeTests
         });
     }
 
+    [AvaloniaTheory]
+    [InlineData("Light", "#1767D0", "#16191E", "#5A626E")]
+    [InlineData("Dark", "#7AB4FF", "#F2F4F7", "#9AA3B0")]
+    public void TheSelectedTabIsUnderlinedInTheAccentAndTheOthersAreNot(string variant, string accent, string primary, string secondary)
+    {
+        var selected = new ListBoxItem { Content = "General" };
+        var other = new ListBoxItem { Content = "Feeds" };
+        var tabs = new ListBox { Classes = { "tabs" }, SelectionMode = SelectionMode.AlwaysSelected, Items = { selected, other } };
+        WithWindow(variant, tabs, () =>
+        {
+            Assert.Same(selected, tabs.SelectedItem);
+            Border underline = Indicator(selected);
+            Assert.True(underline.IsVisible);
+            Assert.Equal(2, underline.Bounds.Height);
+            Assert.Equal(selected.Bounds.Width, underline.Bounds.Width);
+            Assert.Equal(selected.Bounds.Height, underline.Bounds.Bottom);
+            Assert.Equal(Color.Parse(accent), Assert.IsAssignableFrom<ISolidColorBrush>(underline.Background).Color);
+            Assert.False(Indicator(other).IsVisible);
+            Assert.Equal(Color.Parse(primary), Assert.IsAssignableFrom<ISolidColorBrush>(selected.Foreground).Color);
+            Assert.Equal(Color.Parse(secondary), Assert.IsAssignableFrom<ISolidColorBrush>(other.Foreground).Color);
+        });
+    }
+
+    [AvaloniaFact]
+    public void TheTabStripLaysOut36HighTabsInARowOverADivider()
+    {
+        var first = new ListBoxItem { Content = "General" };
+        var second = new ListBoxItem { Content = "Feeds" };
+        var tabs = new ListBox { Classes = { "tabs" }, SelectionMode = SelectionMode.AlwaysSelected, Items = { first, second } };
+        WithWindow("Light", tabs, () =>
+        {
+            Assert.Equal(36, first.Bounds.Height);
+            Assert.Equal(36, second.Bounds.Height);
+            Assert.Equal(first.Bounds.Y, second.Bounds.Y);
+            Assert.True(second.Bounds.X >= first.Bounds.Right);
+            Assert.Equal(new Thickness(0, 0, 0, 1), tabs.BorderThickness);
+            Assert.Equal(Color.Parse("#E1E4E9"), Assert.IsAssignableFrom<ISolidColorBrush>(tabs.BorderBrush).Color);
+            Assert.Equal(37, tabs.Bounds.Height);
+        });
+    }
+
+    [AvaloniaFact]
+    public void ADisabledTabStripDropsTheUnderline()
+    {
+        var selected = new ListBoxItem { Content = "General" };
+        var tabs = new ListBox
+        {
+            Classes = { "tabs" }, SelectionMode = SelectionMode.AlwaysSelected, IsEnabled = false, Items = { selected },
+        };
+        WithWindow("Light", tabs, () =>
+        {
+            Assert.Same(selected, tabs.SelectedItem);
+            Assert.False(Indicator(selected).IsVisible);
+        });
+    }
+
+    [AvaloniaTheory]
+    [InlineData("Light", "#F3F4F6")]
+    [InlineData("Dark", "#111317")]
+    public void TheSaveBarHasOnlyATopDividerAndCentresA36HighButton(string variant, string solid)
+    {
+        var button = new Button { Content = "Save" };
+        var bar = new Border { Classes = { "savebar" }, Child = button };
+        WithWindow(variant, bar, () =>
+        {
+            Assert.Equal(new Thickness(0, 1, 0, 0), bar.BorderThickness);
+            Assert.Equal(new CornerRadius(0), bar.CornerRadius);
+            Assert.Equal(Color.Parse(solid), Assert.IsAssignableFrom<ISolidColorBrush>(bar.Background).Color);
+            Assert.Equal(1 + 12 + 36 + 12, bar.Bounds.Height);
+            Assert.Equal(1 + 12, button.Bounds.Y);
+        });
+    }
+
     private static ContentPresenter Presenter(Button button) => button.GetVisualDescendants()
         .OfType<ContentPresenter>().First(p => p.Name == "PART_ContentPresenter");
 

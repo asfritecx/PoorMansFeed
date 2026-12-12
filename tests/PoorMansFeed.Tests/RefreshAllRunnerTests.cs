@@ -1,4 +1,5 @@
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.History;
 
 namespace PoorMansFeed.Tests;
@@ -269,6 +270,52 @@ public sealed class RefreshAllRunnerTests
         Assert.Same(first, runner.LastRun);
         Assert.True(runner.LastResults.ContainsKey("AS64500"));
         Assert.Null(runner.Progress);
+    }
+
+    private static RefreshRunResult WithUploads(string key, BlobUploadFailure failure) =>
+        FakeFeedRefresher.Of(key) with
+        {
+            Uploads = new Dictionary<string, BlobUploadOutcome>(StringComparer.Ordinal)
+            {
+                [key] = BlobUploadOutcome.NotSet with { Failure = failure },
+            },
+        };
+
+    [Fact]
+    public async Task TheUploadsFollowTheRunIgnoringCaseAndAreEmptyWhenItRanNoPass()
+    {
+        RefreshAllRunner runner = NewRunner();
+        Assert.Empty(runner.LastUploads);
+        runner.TryStart();
+        RefreshRunResult result = WithUploads("AS64500", BlobUploadFailure.Stopped);
+
+        _refresher.Finish(result);
+        await runner.PendingRun!;
+
+        Assert.Equal(BlobUploadFailure.Stopped, Assert.Single(runner.LastUploads).Value.Failure);
+        Assert.Same(result.Uploads!["AS64500"], runner.LastUploads["as64500"]);
+
+        runner.TryStart();
+        _refresher.Finish(FakeFeedRefresher.Of("AS64500"));
+        await runner.PendingRun!;
+
+        Assert.Empty(runner.LastUploads);
+        Assert.False(runner.LastUploads.ContainsKey("AS64500"));
+    }
+
+    [Fact]
+    public async Task ARunThatThrowsKeepsTheEarlierUploads()
+    {
+        RefreshAllRunner runner = NewRunner();
+        runner.TryStart();
+        _refresher.Finish(WithUploads("AS64500", BlobUploadFailure.None));
+        await runner.PendingRun!;
+        _refresher.Failure = new InvalidOperationException("broken");
+
+        runner.TryStart();
+        await runner.PendingRun!;
+
+        Assert.True(runner.LastUploads.ContainsKey("as64500"));
     }
 
     [Fact]

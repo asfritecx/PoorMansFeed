@@ -7,7 +7,7 @@ namespace PoorMansFeed;
 /// <summary>Why the token dialog is shown: the first run, or the user asked for a new token.</summary>
 public enum TokenPromptReason { FirstRun, Reset }
 
-/// <summary>What the secret dialog shows: the IPinfo token's texts or the AbuseIPDB key's.</summary>
+/// <summary>What the secret dialog shows: the IPinfo token's texts, the AbuseIPDB key's or the upload link's.</summary>
 public sealed record SecretPrompt(string Title, string Body, string BoxName, string ShowText, string SaveText)
 {
     // A reset has already been explained, so it gets the body without the first sentence
@@ -23,6 +23,9 @@ public sealed record SecretPrompt(string Title, string Body, string BoxName, str
         AbuseKeyAsk.Replace => new(AppText.AbuseKeySetTitle, AppText.AbuseKeySetBody, AppText.AbuseKeyBoxName, AppText.ShowKey, AppText.SaveKey),
         _ => new(AppText.AbuseKeyFirstTitle, AppText.AbuseKeyBody, AppText.AbuseKeyBoxName, AppText.ShowKey, AppText.SaveKey),
     };
+
+    public static SecretPrompt ForBlobUploadLink() =>
+        new(AppText.BlobLinkSetTitle, AppText.BlobLinkSetBody, AppText.BlobLinkBoxName, AppText.ShowBlobLink, AppText.SaveBlobLink);
 }
 
 /// <summary>How the configure dialog closed. Esc and the window's own close button are Close.</summary>

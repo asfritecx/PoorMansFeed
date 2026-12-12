@@ -21,19 +21,6 @@ public static partial class ModSecurityRules
     [GeneratedRegex(@"^/[A-Za-z0-9._/-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex FolderPattern();
 
-    // sig as a whole run of ASCII letters in a decoded name, so a garbled sig such as "sig%20" or "x?sig" still counts
-    [GeneratedRegex("(?<![A-Za-z])[Ss][Ii][Gg](?![A-Za-z])", RegexOptions.CultureInvariant)]
-    private static partial Regex SigPartPattern();
-
-    // Microsoft's documented se forms, for ske too. An offset may reach 23:59, beyond DateTimeOffset's range, so it is
-    // read by hand
-    [GeneratedRegex(@"^(?<year>[0-9]{4})-(?<month>[0-9]{2})-(?<day>[0-9]{2})"
-                    + @"(?:T(?<hour>[0-9]{2}):(?<minute>[0-9]{2})"
-                    + @"(?::(?<second>[0-9]{2})(?:\.(?<fraction>[0-9]{1,7}))?)?"
-                    + @"(?:Z|(?<sign>[+-])(?<offsetHour>[0-9]{2}):(?<offsetMinute>[0-9]{2})))?\z",
-                    RegexOptions.CultureInvariant)]
-    private static partial Regex ExpiryPattern();
-
     public static ModSecurityRuleSet Build(ModSecurityRuleRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -58,7 +45,8 @@ public static partial class ModSecurityRules
             return Failed(idFailure);
         }
 
-        ModSecurityRuleFailure locationFailure = ParseLocation(request.Location, out string basePath, out string query);
+        ModSecurityRuleFailure locationFailure =
+            ParseLocation(request.Location, allowPolicy: false, out string basePath, out string query);
         if (locationFailure != ModSecurityRuleFailure.None)
         {
             return Failed(locationFailure);
@@ -85,11 +73,15 @@ public static partial class ModSecurityRules
         return new ModSecurityRuleSet(ModSecurityRuleFailure.None, rules, string.Join("\n", rules) + "\n");
     }
 
-    public static ModSecurityRuleFailure CheckLocation(string location) => ParseLocation(location, out _, out _);
+    public static ModSecurityRuleFailure CheckLocation(string location) => CheckLocation(location, allowPolicy: false);
+
+    // The Blob Storage read link lets a stored access policy named by si hold the rights and the expiry it doesn't show
+    internal static ModSecurityRuleFailure CheckLocation(string location, bool allowPolicy) =>
+        ParseLocation(location, allowPolicy, out _, out _);
 
     /// <summary>
     /// The SAS's expiry as UTC (its delegation key's, when that comes first), reading no clock. It is null only when
-    /// <see cref="CheckLocation"/> refuses the location or the location holds no SAS.
+    /// <see cref="CheckLocation(string)"/> refuses the location or the location holds no SAS.
     /// </summary>
     public static DateTimeOffset? SasExpiry(string location) => ReadSasExpiry(location, out _);
 
@@ -107,13 +99,15 @@ public static partial class ModSecurityRules
     private static DateTimeOffset? ReadSasExpiry(string location, out bool hasTime)
     {
         hasTime = false;
-        if (ParseLocation(location, out _, out string query) != ModSecurityRuleFailure.None)
+        if (ParseLocation(location, allowPolicy: false, out _, out string query) != ModSecurityRuleFailure.None)
         {
             return null;
         }
 
-        List<QueryParameter> parameters = Parameters(query);
-        return HasSig(parameters) && TryReadExpiry(parameters, out DateTimeOffset expiry, out hasTime) ? expiry : null;
+        List<SasQuery.Parameter> parameters = SasQuery.Parameters(query);
+        return SasQuery.HasSig(parameters) && SasQuery.TryReadExpiry(parameters, out DateTimeOffset expiry, out hasTime)
+            ? expiry
+            : null;
     }
 
     private static ModSecurityRuleFailure RuleIdsFor(ModSecurityRuleRequest request, int count, out int[] ids)
@@ -140,7 +134,8 @@ public static partial class ModSecurityRules
         return ModSecurityRuleFailure.None;
     }
 
-    private static ModSecurityRuleFailure ParseLocation(string? location, out string basePath, out string query)
+    private static ModSecurityRuleFailure ParseLocation(string? location, bool allowPolicy, out string basePath,
+        out string query)
     {
         basePath = "";
         query = "";
@@ -156,7 +151,7 @@ public static partial class ModSecurityRules
 
         if (location.StartsWith(HttpsScheme, StringComparison.Ordinal))
         {
-            return ParseUrl(location, out basePath, out query);
+            return ParseUrl(location, allowPolicy, out basePath, out query);
         }
 
         if (location.StartsWith('/'))
@@ -182,11 +177,13 @@ public static partial class ModSecurityRules
         return ModSecurityRuleFailure.None;
     }
 
-    private static ModSecurityRuleFailure ParseUrl(string location, out string basePath, out string query)
+    private static ModSecurityRuleFailure ParseUrl(string location, bool allowPolicy, out string basePath,
+        out string query)
     {
         basePath = "";
         query = "";
-        if (location.Length > ModSecurityLimits.MaxLocationLength || !UrlCharactersAllowed(location))
+        if (location.Length > ModSecurityLimits.MaxLocationLength
+            || !UrlCharactersAllowed(location, HttpsScheme.Length))
         {
             return ModSecurityRuleFailure.LocationInvalid;
         }
@@ -209,7 +206,7 @@ public static partial class ModSecurityRules
         }
 
         string given = mark < 0 ? "" : location[(mark + 1)..];
-        ModSecurityRuleFailure sasFailure = SasFailure(given);
+        ModSecurityRuleFailure sasFailure = SasFailure(given, allowPolicy);
         if (sasFailure != ModSecurityRuleFailure.None)
         {
             return sasFailure;
@@ -222,24 +219,22 @@ public static partial class ModSecurityRules
 
     // The location is kept in the server's configuration and may reach its logs, so a SAS there may only read and list
     // one container or directory, and its rights, scope and expiry must all be read from the query
-    private static ModSecurityRuleFailure SasFailure(string query)
+    private static ModSecurityRuleFailure SasFailure(string query, bool allowPolicy)
     {
-        List<QueryParameter> parameters = Parameters(query);
-        if (!HasSig(parameters))
+        List<SasQuery.Parameter> parameters = SasQuery.Parameters(query);
+        if (!SasQuery.HasSig(parameters))
         {
             return ModSecurityRuleFailure.None;
         }
 
-        // Azure's SAS names are all lowercase letters, so any other name is a garbled or hand-edited link, or a decoy a
-        // server reading names another way could take for sp or sr
-        if (!parameters.All(parameter => parameter.Written.Length > 0
-                                         && parameter.Written.All(char.IsAsciiLetterLower)))
+        if (!SasQuery.NamesArePlain(parameters))
         {
             return ModSecurityRuleFailure.SasRightsUnknown;
         }
 
-        List<string> rights = Values(parameters, "sp");
-        if (rights.Count == 0)
+        bool policy = allowPolicy && SasQuery.NamesPolicy(parameters);
+        List<string> rights = SasQuery.Values(parameters, "sp");
+        if (rights.Count == 0 && !policy)
         {
             return ModSecurityRuleFailure.SasRightsUnknown;
         }
@@ -249,130 +244,17 @@ public static partial class ModSecurityRules
             return ModSecurityRuleFailure.SasCanWrite;
         }
 
-        List<string> resources = Values(parameters, "sr");
-        if (Values(parameters, "ss").Count > 0 || Values(parameters, "srt").Count > 0
+        List<string> resources = SasQuery.Values(parameters, "sr");
+        if (SasQuery.Values(parameters, "ss").Count > 0 || SasQuery.Values(parameters, "srt").Count > 0
             || resources.Count == 0 || resources.Any(sr => sr is not ("c" or "d")))
         {
             return ModSecurityRuleFailure.SasScopeTooWide;
         }
 
-        return TryReadExpiry(parameters, out _, out _)
+        return (policy && SasQuery.Named(parameters, "se").Count == 0)
+               || SasQuery.TryReadExpiry(parameters, out _, out _)
             ? ModSecurityRuleFailure.None
             : ModSecurityRuleFailure.SasExpiryUnknown;
-    }
-
-    private static bool HasSig(List<QueryParameter> parameters) =>
-        parameters.Any(parameter => SigPartPattern().IsMatch(parameter.Name));
-
-    // A user delegation SAS fails once its key expires, whatever its se says
-    private static bool TryReadExpiry(List<QueryParameter> parameters, out DateTimeOffset expiry, out bool hasTime)
-    {
-        if (!TryReadTime(parameters, "se", out expiry, out hasTime))
-        {
-            return false;
-        }
-
-        if (Named(parameters, "skoid").Count == 0 && Named(parameters, "ske").Count == 0)
-        {
-            return true;
-        }
-
-        if (!TryReadTime(parameters, "ske", out DateTimeOffset keyExpiry, out bool keyHasTime))
-        {
-            (expiry, hasTime) = (default, false);
-            return false;
-        }
-
-        if (keyExpiry < expiry)
-        {
-            (expiry, hasTime) = (keyExpiry, keyHasTime);
-        }
-
-        return true;
-    }
-
-    private static bool TryReadTime(List<QueryParameter> parameters, string name, out DateTimeOffset time,
-        out bool hasTime)
-    {
-        time = default;
-        hasTime = false;
-        List<QueryParameter> found = Named(parameters, name);
-        // A form decoder reads a + in a query as a space, so only %2B is taken as an offset's sign
-        Match match = found.Count == 1 && !found[0].WrittenValue.Contains('+')
-            ? ExpiryPattern().Match(found[0].Value)
-            : Match.Empty;
-        if (!match.Success)
-        {
-            return false;
-        }
-
-        int year = Number(match, "year"), month = Number(match, "month"), day = Number(match, "day");
-        int hour = Number(match, "hour"), minute = Number(match, "minute"), second = Number(match, "second");
-        int offsetHour = Number(match, "offsetHour"), offsetMinute = Number(match, "offsetMinute");
-        if (year < 1 || month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth(year, month)
-            || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59)
-        {
-            return false;
-        }
-
-        // Seven decimals are ticks; an offset is the local time's lead on UTC, as ISO 8601 has it
-        int fraction = match.Groups["fraction"].Success ? int.Parse(match.Groups["fraction"].Value.PadRight(7, '0'),
-                                                                    CultureInfo.InvariantCulture) : 0;
-        long offset = (offsetHour * 60L + offsetMinute) * TimeSpan.TicksPerMinute;
-        long ticks = new DateTime(year, month, day, hour, minute, second).Ticks + fraction
-                     - (match.Groups["sign"].Value == "-" ? -offset : offset);
-        if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
-        {
-            return false;
-        }
-
-        time = new DateTimeOffset(ticks, TimeSpan.Zero);
-        hasTime = match.Groups["hour"].Success;
-        return true;
-    }
-
-    private static int Number(Match match, string group) =>
-        match.Groups[group].Success ? int.Parse(match.Groups[group].ValueSpan, CultureInfo.InvariantCulture) : 0;
-
-    private readonly record struct QueryParameter(string Written, string Name, string WrittenValue, string Value);
-
-    private static List<QueryParameter> Parameters(string query) =>
-        query.Split('&').Select(parameter =>
-        {
-            int equals = parameter.IndexOf('=');
-            string written = equals < 0 ? parameter : parameter[..equals];
-            string value = equals < 0 ? "" : parameter[(equals + 1)..];
-            return new QueryParameter(written, Decode(written), value, Decode(value));
-        }).ToList();
-
-    // Read only once every name has passed as plain lowercase letters, so a name is exactly its written text
-    private static List<QueryParameter> Named(List<QueryParameter> parameters, string name) =>
-        parameters.Where(parameter => parameter.Written == name).ToList();
-
-    private static List<string> Values(List<QueryParameter> parameters, string name) =>
-        Named(parameters, name).Select(parameter => parameter.Value).ToList();
-
-    // Each %XX becomes the one character of that byte. + is kept: in sp or sr it is refused either way, and an expiry
-    // is refused on its written value first
-    private static string Decode(string text)
-    {
-        var builder = new StringBuilder(text.Length);
-        for (int i = 0; i < text.Length; i++)
-        {
-            if (text[i] == '%' && i + 2 < text.Length
-                && byte.TryParse(text.AsSpan(i + 1, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture,
-                                 out byte value))
-            {
-                builder.Append((char)value);
-                i += 2;
-            }
-            else
-            {
-                builder.Append(text[i]);
-            }
-        }
-
-        return builder.ToString();
     }
 
     // The loader or libcurl resolves "." and "..", and %2e is a dot, so the list would come from another path than the
@@ -388,17 +270,18 @@ public static partial class ModSecurityRules
 
     // The portal and az give a SAS token without its ?, so pasted after a folder it would land here, past every SAS
     // check; a SAS always holds several &
-    private static bool HasQuerySeparator(string path) => Decode(path).IndexOfAny(['&', '?']) >= 0;
+    private static bool HasQuerySeparator(string path) => SasQuery.Decode(path).IndexOfAny(['&', '?']) >= 0;
 
     // A token whose ? was typed after its sig would put the signature here, past every SAS check; a folder such as
     // year=2026 or signal=1 is kept
     private static bool HasSigSegment(string path) =>
-        path.Split('/').Select(Decode).Any(segment =>
-            segment.Contains('=') && SigPartPattern().IsMatch(segment[..segment.IndexOf('=')]));
+        path.Split('/').Select(SasQuery.Decode).Any(segment =>
+            segment.Contains('=') && SasQuery.SigPartPattern().IsMatch(segment[..segment.IndexOf('=')]));
 
-    private static bool UrlCharactersAllowed(string location)
+    // The Blob Storage links take the same characters after their scheme, from the index given
+    internal static bool UrlCharactersAllowed(string location, int from)
     {
-        for (int i = HttpsScheme.Length; i < location.Length; i++)
+        for (int i = from; i < location.Length; i++)
         {
             char c = location[i];
             if (c == '%')

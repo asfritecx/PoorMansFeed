@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.Config;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.History;
@@ -2188,6 +2189,24 @@ public sealed class IpInfoServiceTests : IDisposable
 
         service.Dispose();
         Assert.False(service.AbuseAccounting.IsAvailable);
+    }
+
+    [Fact]
+    public async Task The_Blob_Upload_Record_Is_Empty_And_Unchangeable_Until_Config_Is_Open()
+    {
+        IpInfoService service = NewService();
+        Assert.Same(BlobUploadRecord.Empty, service.BlobUploads.Read());
+        Assert.Equal(BlobRecordFailure.StorageError,
+                     service.BlobUploads.Change(_ => throw new InvalidOperationException("not called")));
+
+        Assert.Equal(StartupFailure.None, (await service.InitializeAsync(Ct)).Failure);
+        Assert.Equal(BlobRecordFailure.None, service.BlobUploads.Change(record => record.With(BlobUploadRecordTests.Target())));
+        Assert.Equal(BlobUploadRecordTests.Feeds, Assert.Single(service.BlobUploads.Read().Targets).Container);
+        service.Dispose();
+
+        IpInfoService reopened = NewService();
+        Assert.Equal(StartupFailure.None, (await reopened.InitializeAsync(Ct)).Failure);
+        Assert.Equal(BlobUploadRecordTests.Feeds, Assert.Single(reopened.BlobUploads.Read().Targets).Container);
     }
 
     [Fact]

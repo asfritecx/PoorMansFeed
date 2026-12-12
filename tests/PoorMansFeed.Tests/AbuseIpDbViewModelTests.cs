@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Time.Testing;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed.Tests;
 
@@ -41,8 +42,8 @@ public sealed class AbuseIpDbViewModelTests : IDisposable
 
     private string Exports => Path.Combine(_folder, "exports");
 
-    private AbuseIpDbViewModel Create(IUnsavedSettings? unsaved = null, IWorkGate? gate = null) =>
-        Immediate(new(_abuse, _ipinfo, _ui, gate ?? _gate, null, _time, Exports, unsaved));
+    private AbuseIpDbViewModel Create(IUnsavedSettings? unsaved = null, IWorkGate? gate = null, FakeBlobPublisher? blob = null) =>
+        Immediate(new(_abuse, _ipinfo, _ui, gate ?? _gate, null, _time, Exports, unsaved, blob));
 
     private AbuseIpDbViewModel CreateWithPrompt() =>
         Immediate(new(_abuse, _ipinfo, _ui, _gate, new AbuseKeyPrompt(_ui, _abuse, _gate), _time, Exports));
@@ -1403,6 +1404,146 @@ public sealed class AbuseIpDbViewModelTests : IDisposable
 
     // ---- Write feed ----
 
+    // ----- the upload after Write feed and Retire feed -----
+
+    private static readonly BlobUploadOutcome UploadedTwo =
+        new(true, 2, 0, BlobUploadFailure.None, null, false, null, false, BlobLinkProblem.None);
+
+    private static AbuseFeedWriteResult WrittenFeed() =>
+        new(AbuseFeedWriteFailure.None, ["/x/fortigate/AbuseIPDB_rolling_ipv4.txt"], 100, 2, 0, 0, [],
+            FeedChanges: [PageUploadTests.Change("/x/fortigate/AbuseIPDB_rolling_ipv4.txt", "cc33")]);
+
+    private static async Task UploadStartedAsync(FakeBlobPublisher blob)
+    {
+        for (int i = 0; i < 500 && blob.UploadFilesCalls == 0; i++)
+            await Task.Delay(10);
+        Assert.Equal(1, blob.UploadFilesCalls);
+    }
+
+    private async Task<string> LineWithoutUploadAsync(bool retire, AbuseFeedWriteResult result)
+    {
+        (retire ? _abuse.EmptyResults : _abuse.FeedResults).Enqueue(result);
+        using AbuseIpDbViewModel plain = Create();
+        await (retire ? plain.EmptyFeedCommand : plain.WriteFeedCommand).ExecuteAsync(null);
+        return plain.ActionText;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Write_And_Retire_Upload_Their_Files_After_The_Service_Call(bool retire)
+    {
+        string line = await LineWithoutUploadAsync(retire, WrittenFeed());
+        int readsBefore = _abuse.StatusCalls;
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = hold };
+        (retire ? _abuse.EmptyResults : _abuse.FeedResults).Enqueue(WrittenFeed());
+        using AbuseIpDbViewModel vm = Create(blob: blob);
+
+        Task press = (retire ? vm.EmptyFeedCommand : vm.WriteFeedCommand).ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+
+        Assert.Equal([new FeedUploadFile("/x/fortigate/AbuseIPDB_rolling_ipv4.txt", retire ? null : "cc33")], blob.LastFiles);
+        Assert.Equal(AppText.WithUpload(line, AppText.BlobUploading), vm.ActionText);
+        Assert.True(vm.IsWorking);
+        Assert.True(_gate.IsPageWorking);
+        Assert.All(ActionCommands(vm), command => Assert.False(command.CanExecute(null)));
+        Assert.False(vm.AsksBeforeClose);
+        Assert.Equal(readsBefore, _abuse.StatusCalls);
+        hold.SetResult();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(AppText.WithUpload(line, AppText.BlobUploadSentence(UploadedTwo)), vm.ActionText);
+        Assert.False(vm.IsWorking);
+        Assert.Equal(readsBefore + 1, _abuse.StatusCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task With_No_Upload_Link_Write_And_Retire_Keep_Their_Line(bool retire)
+    {
+        string line = await LineWithoutUploadAsync(retire, WrittenFeed());
+        var blob = new FakeBlobPublisher { HasUploadLink = false, UploadFilesResult = UploadedTwo };
+        (retire ? _abuse.EmptyResults : _abuse.FeedResults).Enqueue(WrittenFeed());
+        using AbuseIpDbViewModel vm = Create(blob: blob);
+
+        await (retire ? vm.EmptyFeedCommand : vm.WriteFeedCommand).ExecuteAsync(null);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.Equal(line, vm.ActionText);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Failed_Write_Or_Retire_Uploads_Nothing(bool retire)
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo };
+        (retire ? _abuse.EmptyResults : _abuse.FeedResults).Enqueue(WrittenFeed() with { Failure = AbuseFeedWriteFailure.WriteFailed });
+        using AbuseIpDbViewModel vm = Create(blob: blob);
+
+        await (retire ? vm.EmptyFeedCommand : vm.WriteFeedCommand).ExecuteAsync(null);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.DoesNotContain("Blob Storage", vm.ActionText);
+    }
+
+    [Fact]
+    public async Task An_Upload_Stopped_By_The_Close_Says_So()
+    {
+        string line = await LineWithoutUploadAsync(false, WrittenFeed());
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = new TaskCompletionSource() };
+        _abuse.FeedResults.Enqueue(WrittenFeed());
+        using AbuseIpDbViewModel vm = Create(blob: blob);
+
+        Task press = vm.WriteFeedCommand.ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+        await blob.StopAsync();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        BlobUploadOutcome stopped = new(true, 0, 0, BlobUploadFailure.Stopped, null, false, null, false, BlobLinkProblem.None);
+        Assert.Equal(AppText.WithUpload(line, AppText.BlobUploadSentence(stopped)), vm.ActionText);
+        Assert.False(vm.IsWorking);
+    }
+
+    [Fact]
+    public async Task The_Pages_Close_Asks_Nothing_For_The_Upload_And_A_Late_Outcome_Shows_Nothing()
+    {
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = hold };
+        _abuse.FeedResults.Enqueue(WrittenFeed());
+        using AbuseIpDbViewModel vm = Create(blob: blob);
+
+        Task press = vm.WriteFeedCommand.ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+        string uploading = vm.ActionText;
+        Assert.False(vm.AsksBeforeClose);
+        Task stop = vm.StopForCloseAsync();
+        Assert.True(stop.IsCompleted);
+        hold.SetResult();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(uploading, vm.ActionText);
+    }
+
+    [Fact]
+    public async Task An_Upload_Ended_By_The_Pages_Dispose_Shows_Nothing_More()
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = new TaskCompletionSource() };
+        _abuse.FeedResults.Enqueue(WrittenFeed());
+        AbuseIpDbViewModel vm = Create(blob: blob);
+
+        Task press = vm.WriteFeedCommand.ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+        string uploading = vm.ActionText;
+        vm.Dispose();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(blob.LastToken.IsCancellationRequested);
+        Assert.Equal(uploading, vm.ActionText);
+    }
+
     private void TickNoFeedType() =>
         _ipinfo.Settings = _ipinfo.Settings with { WriteFortigateFeeds = false, WriteModSecurityLists = false };
 
@@ -1435,6 +1576,7 @@ public sealed class AbuseIpDbViewModelTests : IDisposable
 
         Assert.Equal(1, _ui.ConfigureFeedsAsks);
         Assert.Equal(1, _ui.SettingsPageShows);
+        Assert.Equal(SettingsTab.Feeds, _ui.LastSettingsTab);
         Assert.Equal(0, _abuse.FeedCalls);
         Assert.False(vm.IsWorking);
     }

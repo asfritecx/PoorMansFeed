@@ -318,7 +318,7 @@ public sealed class SettingsFormModel : ObservableObject
     /// <summary>The note under the location box, its own object, so a clock change is never a form edit.</summary>
     public LocationNote LocationNote { get; } = new();
 
-    /// <summary>Reads the clock again for the expiry; the note raises only what changed.</summary>
+    /// <summary>Reads the clock again for the location's note, which raises only what changed and never the form.</summary>
     public void RefreshExpiry() => UpdateLocationNote();
 
     /// <summary>The Fortigate IPv6 box can be changed only while Fortigate is on and IPv6 is on.</summary>
@@ -334,42 +334,45 @@ public sealed class SettingsFormModel : ObservableObject
     /// True when Save would change the saved settings, or the form has a problem: a saved value is never blank or a
     /// fraction. A saved location this build refuses counts only once the box no longer holds it.
     /// </summary>
-    public bool HasChanges => Problem(exemptSavedLocation: true).Length > 0 || ToSettings() != _baseline;
+    public bool HasChanges => Problem(exemptSavedLocation: true).Text.Length > 0 || ToSettings() != _baseline;
 
     /// <summary>
     /// The message for the first problem found, or empty when the settings are valid. A blank or a fraction counts only
     /// in a box in use, and the whole-number rule comes after every other rule.
     /// </summary>
-    public string ValidationText => Problem(exemptSavedLocation: false);
+    public string ValidationText => Problem(exemptSavedLocation: false).Text;
 
-    private string Problem(bool exemptSavedLocation)
+    /// <summary>The tab holding the box <see cref="ValidationText"/> names; General when nothing is wrong.</summary>
+    public SettingsTab ProblemTab => Problem(exemptSavedLocation: false).Tab;
+
+    private (string Text, SettingsTab Tab) Problem(bool exemptSavedLocation)
     {
         // A blank prefix matters only while the check uses it; with the check off the saved prefixes are kept.
         // The IPv6 prefix is not used while IPv6 is off, so a blank one is not a problem then.
         if (_largeRangeCheckEnabled && (_ipv4MinPrefix is null || (_ipv6Enabled && _ipv6MinPrefix is null)))
         {
-            return AppText.EnterBothPrefixes;
+            return (AppText.EnterBothPrefixes, SettingsTab.General);
         }
 
         // An IPv6 box that is ticked but switched off by IPv6 is not an address family
         if (_fortigateEnabled && !_fortigateIncludeIPv4 && !EffectiveFortigateIPv6)
         {
-            return AppText.ChooseAddressFamily;
+            return (AppText.ChooseAddressFamily, SettingsTab.Feeds);
         }
 
         if (_abuseIpDbKeepDays is null)
         {
-            return AppText.EnterKeepDays;
+            return (AppText.EnterKeepDays, SettingsTab.Feeds);
         }
 
         if (_refreshAllOnTimer && _refreshAllEveryHours is null)
         {
-            return AppText.EnterRefreshAllHours;
+            return (AppText.EnterRefreshAllHours, SettingsTab.Publishing);
         }
 
         if (_writeModSecurityLists && _firstRuleId is null)
         {
-            return AppText.EnterFirstRuleId;
+            return (AppText.EnterFirstRuleId, SettingsTab.Feeds);
         }
 
         string location = _modSecurityLocation.Trim();
@@ -377,30 +380,45 @@ public sealed class SettingsFormModel : ObservableObject
         if (_writeModSecurityLists && AppText.ModSecurityLocationIsRefused(location)
             && !(exemptSavedLocation && savedLocation))
         {
-            return AppText.FixModSecurityLocation;
+            return (AppText.FixModSecurityLocation, SettingsTab.Feeds);
         }
 
         // A box shows a fraction rounded, so the value saved would not be the one shown. Only a box in use counts;
         // a box not in use keeps its saved value instead (ToSettings).
-        if ((_largeRangeCheckEnabled && (IsFraction(_ipv4MinPrefix) || (_ipv6Enabled && IsFraction(_ipv6MinPrefix))))
-            || IsFraction(_abuseIpDbKeepDays)
-            || (_refreshAllOnTimer && IsFraction(_refreshAllEveryHours))
-            || (_writeModSecurityLists && IsFraction(_firstRuleId)))
+        if (_largeRangeCheckEnabled && (IsFraction(_ipv4MinPrefix) || (_ipv6Enabled && IsFraction(_ipv6MinPrefix))))
         {
-            return AppText.WholeNumberRequired;
+            return (AppText.WholeNumberRequired, SettingsTab.General);
         }
 
-        return "";
+        if (IsFraction(_abuseIpDbKeepDays))
+        {
+            return (AppText.WholeNumberRequired, SettingsTab.Feeds);
+        }
+
+        if (_refreshAllOnTimer && IsFraction(_refreshAllEveryHours))
+        {
+            return (AppText.WholeNumberRequired, SettingsTab.Publishing);
+        }
+
+        if (_writeModSecurityLists && IsFraction(_firstRuleId))
+        {
+            return (AppText.WholeNumberRequired, SettingsTab.Feeds);
+        }
+
+        return ("", SettingsTab.General);
     }
 
     /// <summary>Goes back to the default folder, which is saved as an empty value.</summary>
     public void UseDefaultFolder() => ExportFolder = _defaultFolder;
 
+    /// <summary>The form's fields over the settings it last loaded, which is what an unedited form compares with.</summary>
+    public UserSettings ToSettings() => ToSettings(_current);
+
     /// <summary>
-    /// The default export folder is saved as empty, so a later change to the default still applies. A blank or a
-    /// fraction keeps the saved value; ValidationText allows one only in a box not in use.
+    /// The form's fields over <paramref name="basis"/>, so a value saved outside the form since the load, such as the
+    /// read link, is kept. The default folder saves as empty; a blank or a fraction keeps the value loaded.
     /// </summary>
-    public UserSettings ToSettings() => _current with
+    public UserSettings ToSettings(UserSettings basis) => basis with
     {
         ExportFolder = string.Equals(_exportFolder, _defaultFolder, StringComparison.Ordinal) ? "" : _exportFolder,
         IPv6Enabled = _ipv6Enabled,
@@ -460,6 +478,7 @@ public sealed class SettingsFormModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsValid));
         OnPropertyChanged(nameof(ValidationText));
+        OnPropertyChanged(nameof(ProblemTab));
         OnPropertyChanged(nameof(CanEditFortigateIPv6));
         OnPropertyChanged(nameof(CanEditIPv6Prefix));
         OnPropertyChanged(nameof(CanEditModSecurity));
@@ -468,7 +487,9 @@ public sealed class SettingsFormModel : ObservableObject
     }
 }
 
-/// <summary>The line under the ModSecurity location box: why it is refused, or when its SAS expires.</summary>
+/// <summary>
+/// The line under the ModSecurity location box or the saved read link: why it is refused, or when its SAS expires.
+/// </summary>
 public sealed class LocationNote : ObservableObject
 {
     private string _text = "";
@@ -483,7 +504,9 @@ public sealed class LocationNote : ObservableObject
     /// <summary>A refused location, or a SAS already expired, while ModSecurity is ticked.</summary>
     public bool IsError => _isError;
 
-    /// <summary>A SAS that expires within the warning days, while ModSecurity is ticked.</summary>
+    /// <summary>
+    /// A SAS that expires within the warning days, or a read link whose rights a policy the app can't see sets.
+    /// </summary>
     public bool IsCaution => _isCaution;
 
     /// <summary>Takes the note's new state whole, then raises each property that changed.</summary>

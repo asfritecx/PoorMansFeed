@@ -7,7 +7,7 @@ namespace PoorMansFeed.Core.Config;
 
 /// <summary>
 /// A section of config.db, sealed on its own. Each has its own row, named by <see cref="ConfigSeal.SectionName"/>,
-/// except the rule ids and the saved feeds, metadata values so that older builds still open the file.
+/// except the rule ids, the saved feeds and the blob uploads, metadata values so that older builds still open the file.
 /// </summary>
 internal enum ConfigSection
 {
@@ -16,6 +16,7 @@ internal enum ConfigSection
     Accounting,
     ModSecurityRuleIds,
     SavedFeeds,
+    BlobUploads,
 }
 
 /// <summary>
@@ -77,6 +78,7 @@ internal sealed class ConfigSeal : IDisposable
         ConfigSection.Accounting => "accounting",
         ConfigSection.ModSecurityRuleIds => "modsecurity_rule_ids",
         ConfigSection.SavedFeeds => "saved_feeds",
+        ConfigSection.BlobUploads => "blob_uploads",
         _ => throw new ArgumentOutOfRangeException(nameof(section), section, null),
     };
 

@@ -444,8 +444,8 @@ Licence: Apache-2.0. Its NOTICE file is in part 2.
 1.9 SQLite
 ================================================================================
 Packages: SQLitePCLRaw.lib.e_sqlite3
-Source: https://sqlite.org (built by
-  https://github.com/sourcegear/sqlite-builds)
+Source: https://sqlite.org (packaged by
+  https://github.com/ericsink/SQLitePCL.raw, under the licence in 1.8)
 Licence: Public domain (https://sqlite.org/copyright.html)
 
 SQLite is Public Domain

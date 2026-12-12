@@ -14,6 +14,7 @@ using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
 using PoorMansFeed.Core.Aws;
 using PoorMansFeed.Core.Azure;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.GoogleCloud;
 using GraphiteUi;
@@ -468,11 +469,13 @@ public sealed partial class MainWindowTests
         Assert.Null(window.FindControl<ScrollViewer>("SavedFeedsPageScroll"));
     }
 
+    // The frame drops its minimum on Settings, so there the frame never scrolls and SettingsScroll scrolls a tall tab
     [AvaloniaFact]
     public async Task BelowTheTallestPageTheListsKeepTheirMinimumAndThePageScrolls()
     {
-        var vm = await StartAsync(WithDataset());
-        var window = new MainWindow(vm);
+        (MainViewModel vm, SettingsPageViewModel settings) = await StartWithSettingsPageAsync(WithDataset());
+        var window = new MainWindow();
+        window.AttachViewModel(vm, settings: settings);
         window.Show();
         try
         {
@@ -480,7 +483,7 @@ public sealed partial class MainWindowTests
             ScrollViewer page = window.FindControl<ScrollViewer>("PageScroll")!;
             Resize(window, window.MinHeight);
             var heights = new List<double>();
-            foreach (var (item, pageName, _) in Pages)
+            foreach (var (item, pageName, _) in Pages.Where(entry => entry.Page != "SettingsPage"))
             {
                 Navigate(window, item);
                 double height = ListCard(window, pageName).Bounds.Height;
@@ -491,6 +494,23 @@ public sealed partial class MainWindowTests
 
             // The frame's MinHeight is set by the tallest page: there the list is exactly at its minimum
             Assert.InRange(heights.Min(), 216, 217);
+
+            Navigate(window, "NavSettings");
+            ScrollViewer tab = window.FindControl<ScrollViewer>("SettingsScroll")!;
+            foreach (SettingsTab shown in Enum.GetValues<SettingsTab>())
+            {
+                settings.SelectedTab = shown;
+                Settle(window);
+                Assert.True(Math.Abs(page.Extent.Height - page.Viewport.Height) < 0.5,
+                    $"{shown}: the frame is {page.Extent.Height} px high in a {page.Viewport.Height} px viewport.");
+                // At the window's minimum height only the API keys tab fits without scrolling
+                Assert.True((shown != SettingsTab.Keys) == tab.Extent.Height > tab.Viewport.Height + 0.5,
+                    $"{shown}: {tab.Extent.Height} px of content in a {tab.Viewport.Height} px viewport.");
+            }
+
+            settings.SelectedTab = SettingsTab.Exceptions;
+            Settle(window);
+            Assert.Equal(216d, ListCard(window, "SettingsPage").Bounds.Height);
         }
         finally
         {
@@ -593,7 +613,7 @@ public sealed partial class MainWindowTests
 
             Navigate(window, "NavSettings");
             settings.Settings.AbuseIpDbKeepDays = 60;
-            await settings.SaveSettingsCommand.ExecuteAsync(null);
+            await settings.SaveCommand.ExecuteAsync(null);
             await WaitUntilAsync(() => service.SearchCalls == 2);
 
             Assert.Equal(1, service.SaveSettingsCalls);
@@ -602,7 +622,7 @@ public sealed partial class MainWindowTests
 
             // The line is trimmed to one row, so its tooltip holds the whole text
             settings.Settings.ExportFolder = "/exports/moved";
-            await settings.SaveSettingsCommand.ExecuteAsync(null);
+            await settings.SaveCommand.ExecuteAsync(null);
             await WaitUntilAsync(() => service.SearchCalls == 3);
             Settle(window);
             Assert.Equal(AppText.SettingsSavedFolderChanged, settings.SettingsStatusText);
@@ -635,6 +655,97 @@ public sealed partial class MainWindowTests
             Assert.Equal(1, service.ClearTokenCalls);
             Assert.Equal(1, service.SaveTokenCalls);
             Assert.Equal(AppText.TokenSaved, window.FindControl<TextBlock>("KeysStatus")!.Text);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static readonly string[] SettingsPanels = ["GeneralPanel", "FeedsPanel", "PublishingPanel", "KeysPanel", "ExceptionsPanel"];
+
+    private static void AssertOnlyPanel(MainWindow window, string panel) =>
+        Assert.All(SettingsPanels, name => Assert.Equal(name == panel, window.FindControl<Control>(name)!.IsEffectivelyVisible));
+
+    [AvaloniaFact]
+    public async Task ShowingSettingsOnATabSelectsItAndAShowWithNoTabKeepsIt()
+    {
+        (MainViewModel vm, SettingsPageViewModel settings) = await StartWithSettingsPageAsync(WithDataset());
+        var window = new MainWindow();
+        window.AttachViewModel(vm, settings: settings);
+        window.Show();
+        try
+        {
+            Settle(window);
+            Navigate(window, "NavAzure");
+            ListBox strip = window.FindControl<ListBox>("SettingsTabs")!;
+            window.ShowSettingsPage(SettingsTab.Keys);
+            Settle(window);
+            AssertShowing(window, "NavSettings");
+            Assert.Equal(SettingsTab.Keys, settings.SelectedTab);
+            Assert.Same(window.FindControl<ListBoxItem>("TabKeys"), strip.SelectedItem);
+            AssertOnlyPanel(window, "KeysPanel");
+
+            window.ShowSettingsPage();
+            Settle(window);
+            AssertShowing(window, "NavSettings");
+            Assert.Equal(SettingsTab.Keys, settings.SelectedTab);
+            Assert.Equal((int)SettingsTab.Keys, strip.SelectedIndex);
+            AssertOnlyPanel(window, "KeysPanel");
+
+            // The way the Configure feeds dialog's Open Settings comes in
+            new AvaloniaUiServices(window).ShowSettingsPage(SettingsTab.Feeds);
+            Settle(window);
+            AssertShowing(window, "NavSettings");
+            Assert.Equal(SettingsTab.Feeds, settings.SelectedTab);
+            Assert.Same(window.FindControl<ListBoxItem>("TabFeeds"), strip.SelectedItem);
+            AssertOnlyPanel(window, "FeedsPanel");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheMenusResetTokenOpensTheKeysTab()
+    {
+        var ui = new FakeUi { ConfirmResult = true, TokenToReturn = "new-token" };
+        (MainViewModel vm, SettingsPageViewModel settings) = await StartWithSettingsPageAsync(WithDataset(), ui);
+        var window = new MainWindow();
+        window.AttachViewModel(vm, settings: settings);
+        window.Show();
+        try
+        {
+            Settle(window);
+            window.ResetTokenFromMenu();
+            await WaitUntilAsync(() => settings.KeysStatusText.Length > 0);
+            Settle(window);
+
+            AssertShowing(window, "NavSettings");
+            Assert.Equal(SettingsTab.Keys, settings.SelectedTab);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WhileStoppedAShowOnATabChangesNeitherThePageNorTheTab()
+    {
+        var ui = new FakeUi { ConfirmResult = true, TokenToReturn = "new-token" };
+        (MainWindow window, _, SettingsPageViewModel settings) =
+            await StoppedWindowAsync(WithDataset(), ui, StartupFailure.ConfigKeyMismatch);
+        try
+        {
+            window.ShowSettingsPage(SettingsTab.Feeds);
+            window.ResetTokenFromMenu();
+            Settle(window);
+
+            Assert.Same(window.FindControl<ListBoxItem>("NavLookup"), window.FindControl<ListBox>("NavList")!.SelectedItem);
+            Assert.False(window.FindControl<Control>("SettingsPage")!.IsVisible);
+            Assert.Equal(SettingsTab.General, settings.SelectedTab);
         }
         finally
         {
@@ -918,10 +1029,10 @@ public sealed partial class MainWindowTests
             // The list is saved on the Settings page: its own line says so, and the cloud line and Lookup's are left alone
             Navigate(window, "NavSettings");
             settings.Exceptions.NetworkText = "192.0.2.0/24";
-            await settings.SaveExceptionsCommand.ExecuteAsync(null);
+            await settings.SaveCommand.ExecuteAsync(null);
 
             Assert.True(service.Exceptions.IsReadable);
-            Assert.Equal(AppText.ExceptionsSaved(1), settings.ExceptionsStatusText);
+            Assert.Equal(AppText.ExceptionsSaved(1), settings.SettingsStatusText);
             Assert.Equal("", vm.ResultsActionText);
             Assert.Equal(AppText.ExceptionsUnreadable, azure.ActionText);
             Assert.True(azure.HasActionText);
@@ -1565,7 +1676,7 @@ public sealed partial class MainWindowTests
         Assert.All(AbusePageCommands(abuse), command => Assert.True(command.CanExecute(null)));
         Assert.True(abuse.LookUpCommand.CanExecute(row));
         settings.Settings.AbuseIpDbKeepDays = 60;
-        Assert.True(settings.SaveSettingsCommand.CanExecute(null));
+        Assert.True(settings.SaveCommand.CanExecute(null));
         Assert.True(azure.CheckForUpdatesCommand.CanExecute(null));
         Assert.True(aws.CheckForUpdatesCommand.CanExecute(null));
         Assert.True(google.CheckCommand.CanExecute(null));
@@ -1575,7 +1686,7 @@ public sealed partial class MainWindowTests
         Assert.False(azure.CheckForUpdatesCommand.CanExecute(null));
         Assert.False(aws.CheckForUpdatesCommand.CanExecute(null));
         Assert.False(google.CheckCommand.CanExecute(null));
-        Assert.False(settings.SaveSettingsCommand.CanExecute(null));
+        Assert.False(settings.SaveCommand.CanExecute(null));
         Assert.All(AbusePageCommands(abuse), command => Assert.False(command.CanExecute(null)));
         Assert.False(abuse.LookUpCommand.CanExecute(row));
         Assert.False(savedFeeds.RetireCommand.CanExecute(savedRow));
@@ -1840,13 +1951,15 @@ public sealed partial class MainWindowTests
 
     private sealed record RefreshWindow(MainWindow Window, MainViewModel Vm, WorkGate Gate, RefreshAllRunner Runner,
                                         FakeFeedRefresher Refresher, FakeUi Ui, FakeAbuseIpDbService Abuse,
-                                        AbuseIpDbViewModel AbusePage, SettingsPageViewModel Settings, IFeedRecords Records);
+                                        AbuseIpDbViewModel AbusePage, SettingsPageViewModel Settings, IFeedRecords Records,
+                                        FakeBlobPublisher Blob, FakeIpInfoService Service);
 
     // Every page shares one gate with the runner; the refresher ends its run when the run is cancelled
     private static async Task<RefreshWindow> ShowWithRefreshAsync(WorkGate? sharedGate = null,
                                                                   GoogleCloudFeedViewModel? google = null,
                                                                   SavedFeedsViewModel? savedFeeds = null,
-                                                                  FakeUi? sharedUi = null)
+                                                                  FakeUi? sharedUi = null,
+                                                                  Func<FakeBlobPublisher, IFeedRefresher>? refresherFor = null)
     {
         var service = WithDataset();
         var ui = sharedUi ?? new FakeUi();
@@ -1868,16 +1981,17 @@ public sealed partial class MainWindowTests
 
         IFeedRecords records = FeedRecords.None;
         var refresher = new FakeFeedRefresher { FinishWhenCancelled = true };
-        var runner = new RefreshAllRunner(refresher, gate, ui)
+        var blob = new FakeBlobPublisher();
+        var runner = new RefreshAllRunner(refresherFor?.Invoke(blob) ?? refresher, gate, ui)
         {
             ProgressFactory = handler => new ImmediateProgress<RefreshProgress>(handler),
         };
         var window = new MainWindow();
         window.AttachViewModel(vm, google: google, settings: settings, abuseIpDb: page, savedFeeds: saved, records: records,
-                               ui: ui, gate: gate, refreshAll: runner);
+                               ui: ui, gate: gate, refreshAll: runner, blob: blob);
         window.Show();
         Settle(window);
-        return new RefreshWindow(window, vm, gate, runner, refresher, ui, abuse, page, settings, records);
+        return new RefreshWindow(window, vm, gate, runner, refresher, ui, abuse, page, settings, records, blob, service);
     }
 
     private static IDisposable HoldFeedWrite(IFeedRecords records, string key) =>
@@ -1910,6 +2024,269 @@ public sealed partial class MainWindowTests
         finally
         {
             write.Dispose();
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    private static readonly SavedFeed UploadFeed =
+        new("AS64500", PoorMansFeed.Core.History.FeedKind.Asn,
+            new SavedFeedPick("64500", null, false, null, null, null, [], [], [], [], true, 12, 24), DateTimeOffset.UnixEpoch, null, false);
+
+    private static Task<IReadOnlyDictionary<string, BlobUploadOutcome>> HoldUpload(FakeBlobPublisher blob)
+    {
+        blob.UploadGate = new TaskCompletionSource();
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = blob.UploadSavedFeedsAsync([UploadFeed], CancellationToken.None);
+        Assert.True(blob.IsBusy);
+        return upload;
+    }
+
+    /// <summary>A run that is only its upload pass, on the run's token, as Refresh all's own pass is.</summary>
+    private sealed class UploadingRefresher(FakeBlobPublisher blob) : IFeedRefresher
+    {
+        public async Task<RefreshRunResult> RunAsync(IProgress<RefreshProgress>? progress, CancellationToken ct)
+        {
+            try
+            {
+                await blob.UploadSavedFeedsAsync([UploadFeed], ct);
+                return FakeFeedRefresher.Of();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return FakeFeedRefresher.Cancelled();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ClosingDuringRefreshAllsOwnUploadPassAsksOnlyTheRefreshQuestionAndCloses()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync(refresherFor: blob => new UploadingRefresher(blob));
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            w.Blob.UploadGate = new TaskCompletionSource();
+            Assert.Equal(RefreshStartRefusal.None, w.Runner.TryStart());
+            Assert.True(w.Blob.IsBusy);
+
+            w.Window.Close();
+            await WaitUntilAsync(() => closed);
+
+            Assert.Equal(AppText.CloseRefreshTitle, Assert.Single(w.Ui.Confirms).Title);
+            Assert.True(w.Blob.LastToken.IsCancellationRequested);
+            Assert.True(w.Runner.LastRun!.Cancelled);
+        }
+        finally
+        {
+            w.Blob.UploadGate?.TrySetResult();
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WithAFeedWriteInFlightAndAnUploadOutTheFeedWriteIsAskedFirstAndANoToTheUploadReleasesTheHolds()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync();
+        IDisposable write = HoldFeedWrite(w.Records, "AS64500");
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = HoldUpload(w.Blob);
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            w.Ui.OnDialogOpen = () => w.Ui.ConfirmResult = w.Ui.Confirms.Count < 2;
+
+            w.Window.Close();
+            Settle(w.Window);
+
+            Assert.Equal([AppText.CloseFeedWriteTitle, AppText.CloseUploadTitle], w.Ui.Confirms.Select(confirm => confirm.Title));
+            Assert.False(closed);
+            Assert.Equal(0, w.Blob.StopCalls);
+            Assert.True(w.Blob.IsBusy);
+            Assert.Equal(0, w.Blob.Holds);
+            Assert.False(w.Gate.IsHeld);
+            Assert.Equal(BlobTestState.Private, (await w.Blob.TestAsync(CancellationToken.None)).State);
+        }
+        finally
+        {
+            w.Ui.OnDialogOpen = null;
+            w.Ui.ConfirmResult = true;
+            write.Dispose();
+            _ = w.Blob.StopAsync();
+            await upload;
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ClosingDuringAnUploadAsksItsQuestionStopsItAndCloses()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync();
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = HoldUpload(w.Blob);
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            w.Window.Close();
+            await WaitUntilAsync(() => closed);
+
+            Assert.Equal(AppText.CloseUploadTitle, Assert.Single(w.Ui.Confirms).Title);
+            Assert.Equal(1, w.Blob.StopCalls);
+            Assert.Equal(BlobUploadFailure.Stopped, Assert.Single(await upload).Value.Failure);
+        }
+        finally
+        {
+            w.Blob.UploadGate?.TrySetResult();
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ANoToTheUploadQuestionKeepsTheWindowOpenAndTheUploadGoing()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync();
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = HoldUpload(w.Blob);
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            w.Ui.ConfirmResult = false;
+            w.Window.Close();
+            Settle(w.Window);
+
+            Assert.Equal(AppText.CloseUploadTitle, Assert.Single(w.Ui.Confirms).Title);
+            Assert.False(closed);
+            Assert.Equal(0, w.Blob.StopCalls);
+            Assert.True(w.Blob.IsBusy);
+            Assert.False(w.Gate.IsHeld);
+        }
+        finally
+        {
+            w.Ui.ConfirmResult = true;
+            _ = w.Blob.StopAsync();
+            await upload;
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    private static void StartHeldUpdate(RefreshWindow w, TaskCompletionSource update)
+    {
+        w.Service.UpdateGate = update;
+        w.Vm.UpdateDatasetCommand.Execute(null);
+        Settle(w.Window);
+        Assert.True(w.Vm.IsBusy);
+    }
+
+    // The upload's yes only takes its hold, so a later no to the update leaves the pass running and the hold released
+    [AvaloniaFact]
+    public async Task WithAnUpdateAndAnUploadOutTheUploadIsAskedFirstAndANoToTheUpdateStopsNothing()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync();
+        var update = new TaskCompletionSource();
+        var pass = new TaskCompletionSource();
+        w.Blob.UploadGate = pass;
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = w.Blob.UploadSavedFeedsAsync([UploadFeed], CancellationToken.None);
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            Assert.True(w.Blob.IsBusy);
+            StartHeldUpdate(w, update);
+            w.Ui.OnDialogOpen = () => w.Ui.ConfirmResult = w.Ui.Confirms.Count == 1;
+
+            w.Window.Close();
+            await WaitUntilAsync(() => w.Ui.Confirms.Count == 2);
+            Settle(w.Window);
+
+            Assert.Equal([AppText.CloseUploadTitle, AppText.CloseBusyTitle], w.Ui.Confirms.Select(confirm => confirm.Title));
+            Assert.False(closed);
+            Assert.Equal(0, w.Blob.StopCalls);
+            Assert.Equal(0, w.Blob.Holds);
+            Assert.True(w.Blob.IsBusy);
+            Assert.False(upload.IsCompleted);
+            pass.SetResult();
+            Assert.Empty(await upload);
+            Assert.False(w.Blob.IsBusy);
+        }
+        finally
+        {
+            w.Ui.OnDialogOpen = null;
+            w.Ui.ConfirmResult = true;
+            pass.TrySetResult();
+            update.TrySetResult();
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WithAnUpdateAndAnUploadOutTwoYesesStopTheUploadOnceAndClose()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync();
+        var update = new TaskCompletionSource();
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = HoldUpload(w.Blob);
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            StartHeldUpdate(w, update);
+
+            w.Window.Close();
+            await WaitUntilAsync(() => closed);
+
+            Assert.Equal([AppText.CloseUploadTitle, AppText.CloseBusyTitle], w.Ui.Confirms.Select(confirm => confirm.Title));
+            Assert.Equal(1, w.Blob.StopCalls);
+            Assert.Equal(BlobUploadFailure.Stopped, Assert.Single(await upload).Value.Failure);
+        }
+        finally
+        {
+            w.Blob.UploadGate?.TrySetResult();
+            update.TrySetResult();
+            if (!closed)
+            {
+                w.Window.Close();
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WithARefreshRunningAndAnUploadOutTheRefreshIsAskedFirst()
+    {
+        RefreshWindow w = await ShowWithRefreshAsync();
+        Task<IReadOnlyDictionary<string, BlobUploadOutcome>> upload = HoldUpload(w.Blob);
+        bool closed = false;
+        w.Window.Closed += (_, _) => closed = true;
+        try
+        {
+            Assert.Equal(RefreshStartRefusal.None, w.Runner.TryStart());
+
+            w.Window.Close();
+            await WaitUntilAsync(() => closed);
+
+            Assert.Equal([AppText.CloseRefreshTitle, AppText.CloseUploadTitle], w.Ui.Confirms.Select(confirm => confirm.Title));
+            Assert.True(w.Refresher.Token.IsCancellationRequested);
+            Assert.Equal(1, w.Blob.StopCalls);
+            await upload;
+        }
+        finally
+        {
+            w.Blob.UploadGate?.TrySetResult();
             if (!closed)
             {
                 w.Window.Close();
@@ -2019,7 +2396,7 @@ public sealed partial class MainWindowTests
             held.TrySetResult();
             if (!closed)
             {
-                w.Settings.RevertSettingsCommand.Execute(null);
+                w.Settings.RevertCommand.Execute(null);
                 w.Window.Close();
             }
         }
@@ -2165,7 +2542,7 @@ public sealed partial class MainWindowTests
             held.TrySetResult();
             if (!closed)
             {
-                settings.RevertSettingsCommand.Execute(null);
+                settings.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -2725,6 +3102,8 @@ public sealed partial class MainWindowTests
         try
         {
             Navigate(window, "NavSettings");
+            page.SelectedTab = SettingsTab.Exceptions;
+            Settle(window);
             // The list sits low on the page, and a virtualised list makes no row until it is in view
             ScrollViewer scroll = window.FindControl<ScrollViewer>("SettingsScroll")!;
             Border card = window.FindControl<Border>("ExceptionsListCard")!;
@@ -2749,7 +3128,7 @@ public sealed partial class MainWindowTests
 
             service.SaveExceptionsPending = new TaskCompletionSource();
             page.Exceptions.Remove(page.Exceptions.Rows[0]);
-            Task save = page.SaveExceptionsCommand.ExecuteAsync(null);
+            Task save = page.SaveCommand.ExecuteAsync(null);
             Settle(window);
             Assert.False(page.CanEditInputs);
             Assert.True(page.CopyExceptionNetworkCommand.CanExecute(shown));
@@ -3241,6 +3620,63 @@ public sealed partial class MainWindowTests
     // The mark is on the nav item, so an unsaved edit of either section is in view from every page; hidden, it keeps
     // its space
     [AvaloniaFact]
+    public async Task ShowingTheSettingsPageAgainKeepsAFailedTestAndDropsASuccessForTheStateThatLasts()
+    {
+        var service = WithDataset();
+        var ui = new FakeUi();
+        var gate = new WorkGate();
+        var vm = new MainViewModel(service, ui, null, null, gate, null)
+        {
+            ProgressFactory = handler => new ImmediateProgress<UpdateProgress>(handler),
+        };
+        var blob = new FakeBlobPublisher { HasUploadLink = true };
+        var page = new SettingsPageViewModel(service, ui, "/exports/default", gate, vm.ResetTokenAsync, null, null, null,
+            blob, new BlobLinkPrompt(ui, blob, gate));
+        await vm.InitializeAsync();
+        if (vm.PendingCheck is { } check)
+        {
+            await check;
+        }
+
+        var window = new MainWindow();
+        window.AttachViewModel(vm, settings: page, blob: blob);
+        window.Show();
+        try
+        {
+            Navigate(window, "NavSettings");
+            blob.TestResult = new BlobTestResult(BlobTestState.Failed, BlobUploadFailure.Offline, null, false, false, false,
+                BlobLinkProblem.None);
+            await page.TestBlobLinkCommand.ExecuteAsync(null);
+            Settle(window);
+            TextBlock title = window.FindControl<TextBlock>("BlobResultTitle")!;
+            Assert.Equal("Test failed", title.Text);
+
+            Navigate(window, "NavLookup");
+            Navigate(window, "NavSettings");
+
+            Assert.Equal("Test failed", title.Text);
+            Assert.Equal("Blob Storage couldn't be reached.", window.FindControl<TextBlock>("BlobResultDetail")!.Text);
+            Assert.Contains("error", window.FindControl<Border>("BlobStatus")!.Classes);
+
+            blob.TestResult = new BlobTestResult(BlobTestState.Private, BlobUploadFailure.None, null, false, false, false,
+                BlobLinkProblem.None);
+            await page.TestBlobLinkCommand.ExecuteAsync(null);
+            Settle(window);
+            Assert.Equal("Container private", title.Text);
+            Navigate(window, "NavLookup");
+            Navigate(window, "NavSettings");
+
+            BlobResultLine lasting = AppText.BlobLastingResult(true, true, blob.CurrentStatus);
+            Assert.Equal(lasting.Title, title.Text);
+            Assert.Equal(lasting.Detail, window.FindControl<TextBlock>("BlobResultDetail")!.Text);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task TheSettingsNavItemMarksUnsavedChangesFromEveryPage()
     {
         var service = WithDataset();
@@ -3267,7 +3703,7 @@ public sealed partial class MainWindowTests
             Settle(window);
             Assert.True(page.HasUnsavedChanges);
             Assert.DoesNotContain("placeholder", mark.Classes);
-            page.RevertSettingsCommand.Execute(null);
+            page.RevertCommand.Execute(null);
             Settle(window);
             Assert.False(page.HasUnsavedChanges);
             Assert.Contains("placeholder", mark.Classes);
@@ -3297,7 +3733,7 @@ public sealed partial class MainWindowTests
                 Assert.True(text.DesiredSize.Width <= text.Bounds.Width + 0.5, $"{text.Text} is cut: {text.DesiredSize.Width} > {text.Bounds.Width}.");
             }
 
-            await page.SaveExceptionsCommand.ExecuteAsync(null);
+            await page.SaveCommand.ExecuteAsync(null);
             Settle(window);
             Assert.False(page.HasUnsavedChanges);
             Assert.Contains("placeholder", mark.Classes);
@@ -3364,7 +3800,7 @@ public sealed partial class MainWindowTests
         {
             if (!closed)
             {
-                page.RevertExceptionsCommand.Execute(null);
+                page.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -3430,7 +3866,7 @@ public sealed partial class MainWindowTests
             update.TrySetResult();
             if (!closed)
             {
-                page.RevertSettingsCommand.Execute(null);
+                page.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -3557,7 +3993,7 @@ public sealed partial class MainWindowTests
             update.TrySetResult();
             if (!closed)
             {
-                page.RevertSettingsCommand.Execute(null);
+                page.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -3655,7 +4091,7 @@ public sealed partial class MainWindowTests
             update.TrySetResult();
             if (!closed)
             {
-                page.RevertSettingsCommand.Execute(null);
+                page.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -3673,7 +4109,7 @@ public sealed partial class MainWindowTests
         Assert.False(unsaved.HasUnsavedChanges);
         page.Settings.AbuseIpDbKeepDays = 60;
         Assert.True(unsaved.HasUnsavedChanges);
-        page.RevertSettingsCommand.Execute(null);
+        page.RevertCommand.Execute(null);
         Assert.False(unsaved.HasUnsavedChanges);
         vm.Dispose();
         page.Dispose();
@@ -3691,14 +4127,15 @@ public sealed partial class MainWindowTests
         try
         {
             Navigate(window, "NavSettings");
-            string[] inputs = ["SettingsInputs", "ExceptionsEditor", "ExceptionsListCard", "NetworkBox", "AddExceptionButton"];
+            string[] inputs =
+                ["SettingsInputs", "FeedsInputs", "RefreshAllCard", "ExceptionsEditor", "ExceptionsListCard", "NetworkBox", "AddExceptionButton"];
             // The section has its own name scope, and is laid out only once start-up shows the scroll viewer, so before
-            // that its place under SettingsInputs is what keeps it off
+            // that its place under FeedsInputs is what keeps it off
             FeedTypesSection section = window.FindControl<FeedTypesSection>("FeedTypesSection")!;
             string[] sectionInputs = ["WriteFortigateFeedsBox", "WriteModSecurityListsBox"];
             Assert.False(page.CanEditInputs);
             Assert.All(inputs, name => Assert.False(window.FindControl<Control>(name)!.IsEffectivelyEnabled, name));
-            Assert.Contains(window.FindControl<Control>("SettingsInputs")!, section.GetLogicalAncestors());
+            Assert.Contains(window.FindControl<Control>("FeedsInputs")!, section.GetLogicalAncestors());
             Assert.False(page.AddExceptionCommand.CanExecute(null));
 
             await vm.InitializeAsync();
@@ -3748,7 +4185,7 @@ public sealed partial class MainWindowTests
         }
         finally
         {
-            page.RevertSettingsCommand.Execute(null);
+            page.RevertCommand.Execute(null);
             window.Close();
         }
     }
@@ -3771,14 +4208,22 @@ public sealed partial class MainWindowTests
             // effectively visible, so being seen also needs a place in the window and a laid-out size
             bool Seen(Control control) =>
                 control.IsEffectivelyVisible && control.GetVisualAncestors().Contains(window) && control.Bounds.Width > 0;
-            string[] cards = ["SettingsInputs", "KeysCard", "ExceptionsEditor"];
             TextBlock line = window.FindControl<TextBlock>("SettingsNotStartedText")!;
             TextBlock warning = window.FindControl<TextBlock>("FeedbackTextBlock")!;
             Assert.Equal(AppText.SettingsNotStarted, line.Text);
             Assert.Contains("secondary", line.Classes);
             Assert.True(Seen(line));
             Assert.False(window.FindControl<ScrollViewer>("SettingsScroll")!.IsVisible);
-            Assert.All(cards, name => Assert.False(Seen(window.FindControl<Control>(name)!), name));
+            Assert.False(Seen(window.FindControl<ListBox>("SettingsTabs")!));
+            Assert.False(Seen(window.FindControl<Border>("SettingsSaveBar")!));
+            foreach ((SettingsTab tab, string name) in SettingsCards)
+            {
+                page.SelectedTab = tab;
+                Settle(window);
+                Assert.False(Seen(window.FindControl<Control>(name)!), name);
+            }
+
+            page.SelectedTab = SettingsTab.General;
             Assert.Equal(AppText.ExceptionsUnreadableWarning, warning.Text);
             Assert.False(Seen(warning));
             Assert.True(window.FindControl<StackPanel>("SettingsHeading")!.IsEffectivelyVisible);
@@ -3790,7 +4235,15 @@ public sealed partial class MainWindowTests
 
             Assert.True(page.IsStarted);
             Assert.False(Seen(line));
-            Assert.All(cards, name => Assert.True(Seen(window.FindControl<Control>(name)!), name));
+            Assert.True(Seen(window.FindControl<ListBox>("SettingsTabs")!));
+            Assert.True(Seen(window.FindControl<Border>("SettingsSaveBar")!));
+            foreach ((SettingsTab tab, string name) in SettingsCards)
+            {
+                page.SelectedTab = tab;
+                Settle(window);
+                Assert.True(Seen(window.FindControl<Control>(name)!), name);
+            }
+
             Assert.NotEqual(AppText.ExceptionsUnreadableWarning, warning.Text);
         }
         finally
@@ -3806,7 +4259,11 @@ public sealed partial class MainWindowTests
     private static bool Seen(Window window, Control control) =>
         control.IsEffectivelyVisible && control.GetVisualAncestors().Contains(window) && control.Bounds.Width > 0;
 
-    private static readonly string[] SettingsCards = ["SettingsInputs", "KeysCard", "ExceptionsEditor"];
+    private static readonly (SettingsTab Tab, string Name)[] SettingsCards =
+    [
+        (SettingsTab.General, "SettingsInputs"), (SettingsTab.Feeds, "FeedsInputs"), (SettingsTab.Publishing, "BlobCard"),
+        (SettingsTab.Keys, "KeysCard"), (SettingsTab.Exceptions, "ExceptionsEditor"),
+    ];
 
     // A window over the main view model and the Settings page, with start-up stopped by the given failure
     private static async Task<(MainWindow Window, MainViewModel Vm, SettingsPageViewModel Page)> StoppedWindowAsync(
@@ -4227,7 +4684,13 @@ public sealed partial class MainWindowTests
             Assert.Equal(90, page.Settings.AbuseIpDbKeepDays);
             Assert.Equal(90m, window.FindControl<NumericUpDown>("AbuseIpDbKeepDaysBox")!.Value);
             Assert.False(Seen(window, window.FindControl<TextBlock>("SettingsNotStartedText")!));
-            Assert.All(SettingsCards, name => Assert.True(Seen(window, window.FindControl<Control>(name)!), name));
+            foreach ((SettingsTab tab, string name) in SettingsCards)
+            {
+                page.SelectedTab = tab;
+                Settle(window);
+                Assert.True(Seen(window, window.FindControl<Control>(name)!), name);
+            }
+
             Assert.True(page.CanEditInputs);
         }
         finally
@@ -4262,9 +4725,9 @@ public sealed partial class MainWindowTests
             Assert.True(page.HasUnsavedChanges);
             Assert.DoesNotContain("placeholder", mark.Classes);
             Navigate(window, "NavSettings");
-            Assert.Equal(AppText.ChangesNotSaved, window.FindControl<TextBlock>("ExceptionsStatus")!.Text);
-            Assert.True(window.FindControl<Button>("ExceptionsSaveButton")!.IsEffectivelyEnabled);
-            Assert.True(window.FindControl<Button>("ExceptionsRevertButton")!.IsEffectivelyEnabled);
+            Assert.Equal(AppText.ChangesNotSaved, window.FindControl<TextBlock>("SettingsStatus")!.Text);
+            Assert.True(window.FindControl<Button>("SettingsSaveButton")!.IsEffectivelyEnabled);
+            Assert.True(window.FindControl<Button>("SettingsRevertButton")!.IsEffectivelyEnabled);
 
             window.Close();
             Settle(window);
@@ -4272,7 +4735,7 @@ public sealed partial class MainWindowTests
             Assert.Equal(AppText.CloseUnsavedTitle, Assert.Single(ui.Confirms).Title);
             Assert.Equal("192.0.2.0/24", page.Exceptions.NetworkText);
 
-            page.RevertExceptionsCommand.Execute(null);
+            page.RevertCommand.Execute(null);
             Settle(window);
             Assert.Equal("", window.FindControl<TextBox>("NetworkBox")!.Text);
             Assert.Contains("placeholder", mark.Classes);
@@ -4282,8 +4745,7 @@ public sealed partial class MainWindowTests
         {
             if (!closed)
             {
-                page.RevertExceptionsCommand.Execute(null);
-                page.RevertSettingsCommand.Execute(null);
+                page.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -4383,14 +4845,14 @@ public sealed partial class MainWindowTests
             Assert.Equal(1, checks);
 
             page.Settings.AbuseIpDbKeepDays = 60;
-            await page.SaveSettingsCommand.ExecuteAsync(null);
+            await page.SaveCommand.ExecuteAsync(null);
             Settle(window);
             await (vm.PendingCheck ?? Task.CompletedTask);
             Assert.Equal(1, service.SaveSettingsCalls);
             Assert.Equal(checks, service.CheckCalls);
 
             page.Settings.IPv6Enabled = false;
-            await page.SaveSettingsCommand.ExecuteAsync(null);
+            await page.SaveCommand.ExecuteAsync(null);
             await WaitUntilAsync(() => service.CheckCalls == checks + 1);
             await (vm.PendingCheck ?? Task.CompletedTask);
             Settle(window);
@@ -4653,12 +5115,12 @@ public sealed partial class MainWindowTests
             Assert.Equal(w.Time.GetUtcNow().AddHours(3), w.Timer.NextDueUtc);
 
             w.Settings.Settings.RefreshAllOnTimer = false;
-            await w.Settings.SaveSettingsCommand.ExecuteAsync(null);
+            await w.Settings.SaveCommand.ExecuteAsync(null);
             Assert.Null(w.Timer.NextDueUtc);
             w.Time.Advance(TimeSpan.FromMinutes(30));
             w.Settings.Settings.RefreshAllOnTimer = true;
             w.Settings.Settings.RefreshAllEveryHours = 2;
-            await w.Settings.SaveSettingsCommand.ExecuteAsync(null);
+            await w.Settings.SaveCommand.ExecuteAsync(null);
 
             Assert.True(service.Settings.RefreshAllOnTimer);
             Assert.Equal(w.Time.GetUtcNow().AddHours(2), w.Timer.NextDueUtc);

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed;
 
@@ -27,6 +28,7 @@ public sealed class AbuseIpDbViewModel : ObservableObject, IDisposable, IClosePa
     private readonly AbuseKeyPrompt? _abuseKeys;
     private readonly TimeProvider _time;
     private readonly IUnsavedSettings? _unsaved;
+    private readonly IBlobPublisher? _blob;
     private readonly string _defaultExportFolder;
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -80,8 +82,9 @@ public sealed class AbuseIpDbViewModel : ObservableObject, IDisposable, IClosePa
 
     internal AbuseIpDbViewModel(IAbuseIpDbService? abuse, IIpInfoService ipinfo, IUiServices ui, IWorkGate gate,
                                 AbuseKeyPrompt? abuseKeys, TimeProvider time, string? defaultExportFolder,
-                                IUnsavedSettings? unsaved = null)
+                                IUnsavedSettings? unsaved = null, IBlobPublisher? blob = null)
     {
+        _blob = blob;
         _ipinfo = ipinfo ?? throw new ArgumentNullException(nameof(ipinfo));
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -889,6 +892,9 @@ public sealed class AbuseIpDbViewModel : ObservableObject, IDisposable, IClosePa
                         + (unsaved && result.ExceptionRemovals > 0 ? AppText.UnsavedSettingsNote : ""),
                     _ => AppText.AbuseFeedWriteFailureLine(result, keepDays, ipv6Enabled, unsaved),
                 };
+                if (result.Failure == AbuseFeedWriteFailure.None
+                    && !await UploadAfterAsync(ActionText, PageUpload.WrittenFiles(result.FeedChanges)))
+                    return;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
             {
@@ -908,6 +914,27 @@ public sealed class AbuseIpDbViewModel : ObservableObject, IDisposable, IClosePa
             if (!_disposed)
                 IsWorking = false;
         }
+    }
+
+    // After the service call has ended, so the page asks no close question for it (the upload's own participant does);
+    // false when the page went or is closing meanwhile, so nothing more is shown
+    private async Task<bool> UploadAfterAsync(string line, IReadOnlyList<FeedUploadFile> files)
+    {
+        BlobUploadOutcome? upload;
+        try
+        {
+            upload = await PageUpload.RunAsync(_blob, files,
+                () => ActionText = AppText.WithUpload(line, AppText.BlobUploading), _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        if (_disposed || _closing)
+            return false;
+        ActionText = AppText.WithUpload(line, upload is null ? null : AppText.BlobUploadSentence(upload));
+        return true;
     }
 
     // Not shown while something else holds the gate, as the page's confirmations aren't; Close leaves the line as it
@@ -936,7 +963,7 @@ public sealed class AbuseIpDbViewModel : ObservableObject, IDisposable, IClosePa
         }
 
         if (choice == ConfigureFeedsChoice.OpenSettings && !_disposed && !_closing)
-            _ui.ShowSettingsPage();
+            _ui.ShowSettingsPage(SettingsTab.Feeds);
     }
 
     private async Task EmptyFeedAsync()
@@ -981,6 +1008,9 @@ public sealed class AbuseIpDbViewModel : ObservableObject, IDisposable, IClosePa
                 ActionText = result.Failure == AbuseFeedWriteFailure.None
                     ? AppText.AbuseFeedRetired(result, folder)
                     : AppText.AbuseFeedRetireFailureLine(result, folder);
+                if (result.Failure == AbuseFeedWriteFailure.None
+                    && !await UploadAfterAsync(ActionText, PageUpload.RetiredFiles(result.Files)))
+                    return;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
             {

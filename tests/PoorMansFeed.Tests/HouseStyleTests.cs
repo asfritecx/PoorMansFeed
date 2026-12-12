@@ -337,6 +337,7 @@ public sealed partial class HouseStyleTests
         yield return new ModSecurityRulesDialog(new ModSecurityRulesModel(new ModSecurityRulesPrompt(
             ["AS15169_ipv4.txt", "AS15169_ipv6.txt"], [10000, 10001], "AS15169", "/etc/modsecurity/lists",
             PoorMansFeed.Core.ModSecurity.ModSecurityAction.LogOnly), TimeProvider.System, _ => Task.CompletedTask));
+        yield return new ReadLinkDialog("", null, TimeProvider.System);
     }
 
     // x:Name lives in the XAML namespace, so it has to be looked up as a namespaced name: Attribute("x:Name") throws an

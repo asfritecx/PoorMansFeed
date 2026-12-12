@@ -37,7 +37,7 @@ public sealed class ConfigureFeedsDialogTests
 
         Assert.Equal("No feed type ticked", dialog.Title);
         Assert.Equal(AppText.ConfigureFeedsTitle, dialog.FindControl<TextBlock>("TitleText")!.Text);
-        Assert.Equal("Please configure your write feed settings under Settings and the feed types available to write feed.",
+        Assert.Equal("Choose the feed types to write on the Feeds tab of Settings.",
             dialog.FindControl<TextBlock>("MessageText")!.Text);
         Assert.Equal("Open Settings", dialog.FindControl<Button>("OpenSettingsButton")!.Content);
         Assert.Equal("Close", dialog.FindControl<Button>("CloseButton")!.Content);

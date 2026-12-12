@@ -57,24 +57,42 @@ internal static class RetiredFeedWriter
         _ => false,
     };
 
+    /// <summary>
+    /// The keys under the export folder of every file a retire of the feed rewrites when it is there.
+    /// </summary>
+    internal static IReadOnlyList<string> RetiredFileKeys(FeedKind kind, string key) =>
+        [.. RetiredFiles(kind, key).Select(file => file.Key)];
+
     // Both types whatever is ticked. A folder at a feed's path counts, so it fails the retire rather than reading as
     // nothing; the report at the export folder's root has the combined feed's name, so the type folder is always named
     private static List<PlannedFile> Plan(string folder, FeedKind kind, string key)
     {
+        var plan = new List<PlannedFile>();
+        foreach ((FeedType type, FeedFamilies families, string fileKey) in RetiredFiles(kind, key))
+        {
+            string path = Path.Combine(folder, fileKey.Replace('/', Path.DirectorySeparatorChar));
+            if (Path.Exists(path))
+                plan.Add(new PlannedFile(type, families, path));
+        }
+        return plan;
+    }
+
+    // The one list of names, so the keys a publish looks for are the files a retire wrote
+    private static IEnumerable<(FeedType Type, FeedFamilies Families, string Key)> RetiredFiles(FeedKind kind, string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
         (string Suffix, FeedFamilies Families)[] names = kind == FeedKind.Asn
             ? [("_ipv4", FeedFamilies.IPv4), ("_ipv6", FeedFamilies.IPv6), ("", FeedFamilies.Both)]
             : [("_ipv4", FeedFamilies.IPv4), ("_ipv6", FeedFamilies.IPv6)];
-        var plan = new List<PlannedFile>();
         foreach (FeedType type in FeedTypes.All)
         {
             foreach ((string suffix, FeedFamilies families) in names)
             {
-                string path = Path.Combine(folder, FeedTypes.FolderName(type), key + suffix + ".txt");
-                if (Path.Exists(path))
-                    plan.Add(new PlannedFile(type, families, path));
+                string fileKey = FeedTypes.FolderName(type) + "/" + key + suffix + ".txt";
+                if (SavedFeedWriteProof.IsFileKey(fileKey))
+                    yield return (type, families, fileKey);
             }
         }
-        return plan;
     }
 
     private static RetireResult WritePlan(IIpInfoService ipinfo, FeedKind kind, string key, string folder,

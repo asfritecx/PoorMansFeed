@@ -766,7 +766,7 @@
                           <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:SavedFeedRow">
                               <Border Classes="row notice" AutomationProperties.Name="{Binding AccessibleText}">
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                                   <!-- The name, its kind and its state, then the two times, so both times show whole -->
                                   <StackPanel Spacing="2" VerticalAlignment="Center">
                                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
@@ -786,12 +786,17 @@
                                     </Grid>
                                   </StackPanel>
                                   <!-- The commands are the page's, reached through the list's context -->
-                                  <Button x:Name="RetireSavedFeedButton" Grid.Column="1" VerticalAlignment="Center"
+                                  <Button x:Name="CopyLinksButton" Grid.Column="1" VerticalAlignment="Center"
+                                          Content="{x:Static vm:AppText.CopyLinksButton}"
+                                          Command="{Binding $parent[ItemsControl].((vm:SavedFeedsViewModel)DataContext).CopyLinksCommand}"
+                                          CommandParameter="{Binding}" ToolTip.Tip="{Binding CopyLinksName}"
+                                          AutomationProperties.Name="{Binding CopyLinksName}" />
+                                  <Button x:Name="RetireSavedFeedButton" Grid.Column="2" VerticalAlignment="Center"
                                           Content="{x:Static vm:AppText.RetireFeed}"
                                           Command="{Binding $parent[ItemsControl].((vm:SavedFeedsViewModel)DataContext).RetireCommand}"
                                           CommandParameter="{Binding}" ToolTip.Tip="{Binding RetireName}"
                                           AutomationProperties.Name="{Binding RetireName}" />
-                                  <Button x:Name="RemoveSavedFeedButton" Grid.Column="2" VerticalAlignment="Center"
+                                  <Button x:Name="RemoveSavedFeedButton" Grid.Column="3" VerticalAlignment="Center"
                                           Content="{x:Static vm:AppText.RemoveSavedFeedButton}"
                                           Command="{Binding $parent[ItemsControl].((vm:SavedFeedsViewModel)DataContext).RemoveCommand}"
                                           CommandParameter="{Binding}" ToolTip.Tip="{Binding RemoveName}"
@@ -804,7 +809,8 @@
                       </ScrollViewer>
                     </Panel>
                   </Border>
-                  <!-- Outcome of Retire feed, Remove and Clear history, in two lines; always there, so the page does not move -->
+                  <!-- Outcome of Copy links, Retire feed, Remove and Clear history, in two lines; always there, so the
+                       page does not move -->
                   <TextBlock x:Name="SavedFeedsAction" Grid.Row="2" Text="{Binding ActionText}" Classes="caption"
                              Height="36" TextWrapping="Wrap" MaxLines="2" Classes.placeholder="{Binding !HasActionText}"
                              Classes.caution="{Binding IsActionWarning}" TextTrimming="CharacterEllipsis"
@@ -932,251 +938,349 @@
                              ToolTip.Tip="{Binding ActionText}" AutomationProperties.LiveSetting="Polite" />
                 </Grid>
 
-                <!-- Settings: only this page scrolls inside the frame, so the frame's minimum stays the tallest list
-                     page's. The inputs are off while a save runs, because a save loads the saved values back. -->
+                <!-- Settings: the tab strip and the save bar stay in view and only the tab's panel scrolls; the frame
+                     drops its minimum while Settings shows. What a save loads back is off while a save runs. -->
                 <Grid x:Name="SettingsPage" IsVisible="False" x:DataType="vm:SettingsPageViewModel">
                   <TextBlock x:Name="SettingsNotStartedText" Text="{x:Static vm:AppText.SettingsNotStarted}" Classes="secondary"
                              TextWrapping="Wrap" Margin="2,0" IsVisible="{Binding !IsStarted}" />
-                  <ScrollViewer x:Name="SettingsScroll" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsStarted}">
-                    <!-- The right margin keeps the scroll bar, which overlays the content, clear of the controls -->
-                    <StackPanel Spacing="32" Margin="0,0,16,0">
+                  <DockPanel IsVisible="{Binding IsStarted}">
+                    <ListBox x:Name="SettingsTabs" DockPanel.Dock="Top" Classes="tabs" SelectionMode="AlwaysSelected"
+                             SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" Margin="0,0,0,24"
+                             AutomationProperties.Name="{x:Static vm:AppText.SettingsTabsName}">
+                      <ListBoxItem x:Name="TabGeneral" Content="{x:Static vm:AppText.SettingsTabGeneral}" />
+                      <ListBoxItem x:Name="TabFeeds" Content="{x:Static vm:AppText.SettingsTabFeeds}" />
+                      <ListBoxItem x:Name="TabPublishing" Content="{x:Static vm:AppText.SettingsTabPublishing}" />
+                      <ListBoxItem x:Name="TabKeys" Content="{x:Static vm:AppText.SettingsTabKeys}" />
+                      <ListBoxItem x:Name="TabExceptions" Content="{x:Static vm:AppText.SettingsTabExceptions}" />
+                    </ListBox>
 
-                      <!-- Options -->
-                      <StackPanel Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="2,0,2,4">
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="{x:Static vm:AppText.OptionsHeader}" Classes="section-title" />
-                            <TextBlock Text="{x:Static vm:AppText.OptionsCaption}" Classes="caption" />
-                          </StackPanel>
-                          <!-- Neither button is the default: Enter never saves -->
-                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
-                            <Button x:Name="SettingsRevertButton" Content="{x:Static vm:AppText.Revert}" MinWidth="88"
-                                    Command="{Binding RevertSettingsCommand}" />
-                            <Button x:Name="SettingsSaveButton" Content="{x:Static vm:AppText.SaveSettings}" MinWidth="88"
-                                    Command="{Binding SaveSettingsCommand}" />
-                          </StackPanel>
-                        </Grid>
-                        <Border x:Name="SettingsCard" Classes="card">
-                          <StackPanel x:Name="SettingsInputs" Spacing="16" IsEnabled="{Binding CanEditInputs}">
-
-                            <!-- Write feed -->
-                            <vm:FeedTypesSection x:Name="FeedTypesSection" />
-
-                            <!-- ASN export -->
-                            <StackPanel Spacing="8">
-                              <TextBlock Text="{x:Static vm:AppText.AsnExportHeader}" Classes="body-strong" />
-                              <CheckBox x:Name="FortigateEnabledBox" Content="{x:Static vm:AppText.AsnExportWritesFeeds}"
-                                        IsChecked="{Binding Settings.FortigateEnabled}" />
-                              <StackPanel Spacing="8" Margin="24,0,0,0">
-                                <CheckBox x:Name="FortigateIPv4Box" Content="{x:Static vm:AppText.IncludeIPv4}"
-                                          IsChecked="{Binding Settings.FortigateIncludeIPv4}" IsEnabled="{Binding Settings.FortigateEnabled}" />
-                                <CheckBox x:Name="FortigateIPv6Box" Content="{x:Static vm:AppText.IncludeIPv6}"
-                                          IsChecked="{Binding Settings.FortigateIncludeIPv6}" IsEnabled="{Binding Settings.CanEditFortigateIPv6}" />
-                                <CheckBox x:Name="FortigateSplitBox" Content="{x:Static vm:AppText.SplitByFamily}"
-                                          IsChecked="{Binding Settings.FortigateSplitByFamily}" IsEnabled="{Binding Settings.FortigateEnabled}" />
-                              </StackPanel>
-                            </StackPanel>
-
-                            <!-- Export folder -->
-                            <StackPanel Spacing="8">
-                              <TextBlock Text="{x:Static vm:AppText.ExportFolderHeader}" Classes="body-strong" />
-                              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                <TextBlock x:Name="ExportFolderText" Classes="caption quaternary" Text="{Binding Settings.ExportFolder}"
-                                           TextTrimming="PathSegmentEllipsis" VerticalAlignment="Center"
-                                           ToolTip.Tip="{Binding Settings.ExportFolder}" />
-                                <Button x:Name="ChooseFolderButton" Grid.Column="1" Content="{x:Static vm:AppText.ChooseFolder}"
-                                        Command="{Binding ChooseFolderCommand}" />
-                                <Button x:Name="UseDefaultButton" Grid.Column="2" Content="{x:Static vm:AppText.UseDefault}"
-                                        Command="{Binding UseDefaultFolderCommand}" />
-                              </Grid>
-                            </StackPanel>
-
-                            <!-- IPv6 -->
-                            <StackPanel Spacing="8">
-                              <TextBlock Text="{x:Static vm:AppText.IPv6Header}" Classes="body-strong" />
-                              <CheckBox x:Name="IPv6EnabledBox" Content="{x:Static vm:AppText.IPv6Enabled}"
-                                        IsChecked="{Binding Settings.IPv6Enabled}" />
-                              <TextBlock Text="{x:Static vm:AppText.IPv6Caption}" Classes="caption" TextWrapping="Wrap" Margin="24,0,0,0" />
-                            </StackPanel>
-
-                            <!-- Large ranges -->
-                            <StackPanel Spacing="8">
-                              <TextBlock Text="{x:Static vm:AppText.LargeRangesHeader}" Classes="body-strong" />
-                              <CheckBox x:Name="LargeRangeCheckBox" Content="{x:Static vm:AppText.AskLargeRanges}"
-                                        IsChecked="{Binding Settings.LargeRangeCheckEnabled}" />
-                              <Grid ColumnDefinitions="*,120" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="12" Margin="24,0,0,0">
-                                <TextBlock Text="{x:Static vm:AppText.IPv4PrefixLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <NumericUpDown x:Name="IPv4PrefixBox" Grid.Column="1" Minimum="1" Maximum="32" Increment="1" FormatString="0"
-                                               Value="{Binding Settings.IPv4MinPrefix}" IsEnabled="{Binding Settings.LargeRangeCheckEnabled}"
-                                               AutomationProperties.Name="{x:Static vm:AppText.IPv4PrefixLabel}" />
-                                <TextBlock Grid.Row="1" Text="{x:Static vm:AppText.IPv6PrefixLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <NumericUpDown x:Name="IPv6PrefixBox" Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="128" Increment="1"
-                                               FormatString="0" Value="{Binding Settings.IPv6MinPrefix}"
-                                               IsEnabled="{Binding Settings.CanEditIPv6Prefix}"
-                                               AutomationProperties.Name="{x:Static vm:AppText.IPv6PrefixLabel}" />
-                              </Grid>
-                            </StackPanel>
-
-                            <!-- AbuseIPDB -->
-                            <StackPanel Spacing="8">
-                              <TextBlock Text="{x:Static vm:AppText.AbuseIpDbHeader}" Classes="body-strong" />
-                              <Grid ColumnDefinitions="*,120" ColumnSpacing="12">
-                                <TextBlock Text="{x:Static vm:AppText.AbuseIpDbKeepDaysLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <NumericUpDown x:Name="AbuseIpDbKeepDaysBox" Grid.Column="1" Minimum="1" Maximum="365" Increment="1"
-                                               FormatString="0" Value="{Binding Settings.AbuseIpDbKeepDays}"
-                                               AutomationProperties.Name="{x:Static vm:AppText.AbuseIpDbKeepDaysLabel}" />
-                              </Grid>
-                              <TextBlock Text="{x:Static vm:AppText.AbuseIpDbKeepDaysCaption}" Classes="caption" TextWrapping="Wrap" />
-                            </StackPanel>
-
-                            <!-- Refresh all -->
-                            <StackPanel Spacing="8">
-                              <TextBlock Text="{x:Static vm:AppText.RefreshAllHeader}" Classes="body-strong" />
-                              <CheckBox x:Name="RefreshAllOnTimerBox" Content="{x:Static vm:AppText.RefreshAllOnTimer}"
-                                        IsChecked="{Binding Settings.RefreshAllOnTimer}"
-                                        AutomationProperties.Name="{x:Static vm:AppText.RefreshAllOnTimer}" />
-                              <Grid ColumnDefinitions="*,120" ColumnSpacing="12" Margin="24,0,0,0">
-                                <TextBlock Text="{x:Static vm:AppText.RefreshAllEveryHoursLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <NumericUpDown x:Name="RefreshAllEveryHoursBox" Grid.Column="1" Minimum="1" Maximum="24" Increment="1"
-                                               FormatString="0" Value="{Binding Settings.RefreshAllEveryHours}"
-                                               IsEnabled="{Binding Settings.CanEditRefreshAllHours}"
-                                               AutomationProperties.Name="{x:Static vm:AppText.RefreshAllEveryHoursLabel}" />
-                              </Grid>
-                              <TextBlock Text="{x:Static vm:AppText.RefreshAllTimerCaption}" Classes="caption" TextWrapping="Wrap" Margin="24,0,0,0" />
-                            </StackPanel>
-
-                          </StackPanel>
-                        </Border>
-                        <!-- Fixed height, so the page doesn't move when the line appears or goes -->
-                        <TextBlock x:Name="SettingsStatus" Classes="small" Height="18" Text="{Binding SettingsStatusText}"
+                    <!-- Out to the frame's edges, so the divider spans the page and the bar's own 32 padding lines its
+                         content up with the page's. Neither button is the default: Enter never saves. -->
+                    <Border x:Name="SettingsSaveBar" Classes="savebar" DockPanel.Dock="Bottom" Margin="-32,0,-32,-32">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <TextBlock x:Name="SettingsStatus" Classes="small" Height="32" VerticalAlignment="Center"
+                                   Text="{Binding SettingsStatusText}" TextWrapping="Wrap" MaxLines="2"
+                                   TextTrimming="CharacterEllipsis"
                                    Classes.critical="{Binding IsSettingsStatusError}" Classes.secondary="{Binding !IsSettingsStatusError}"
-                                   Classes.placeholder="{Binding !HasSettingsStatus}" TextTrimming="CharacterEllipsis"
+                                   Classes.placeholder="{Binding !HasSettingsStatus}"
                                    ToolTip.Tip="{Binding SettingsStatusText}" AutomationProperties.LiveSetting="Polite" />
-                      </StackPanel>
-
-                      <!-- API keys -->
-                      <StackPanel Spacing="8">
-                        <StackPanel Spacing="2" Margin="2,0,2,4">
-                          <TextBlock Text="{x:Static vm:AppText.KeysHeader}" Classes="section-title" />
-                          <TextBlock Text="{x:Static vm:AppText.KeysCaption}" Classes="caption" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <Button x:Name="SettingsRevertButton" Content="{x:Static vm:AppText.Revert}" MinWidth="88"
+                                  Command="{Binding RevertCommand}" />
+                          <Button x:Name="SettingsSaveButton" Content="{x:Static vm:AppText.Save}" MinWidth="88"
+                                  Command="{Binding SaveCommand}" />
                         </StackPanel>
-                        <Border x:Name="KeysCard" Classes="card">
-                          <StackPanel Spacing="12">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                              <TextBlock x:Name="TokenStatus" Text="{Binding TokenStatusText}" VerticalAlignment="Center"
-                                         TextTrimming="CharacterEllipsis" />
-                              <Button x:Name="ResetTokenButton" Grid.Column="1" Content="{x:Static vm:AppText.ResetTokenButton}"
-                                      MinWidth="88" Command="{Binding ResetTokenCommand}" />
-                            </Grid>
-                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                              <TextBlock x:Name="AbuseKeyStatus" Text="{Binding AbuseKeyStatusText}" VerticalAlignment="Center"
-                                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding AbuseKeyStatusText}" />
-                              <Button x:Name="SetAbuseKeyButton" Grid.Column="1" Content="{x:Static vm:AppText.SetAbuseKey}"
-                                      MinWidth="88" Command="{Binding SetAbuseKeyCommand}" />
-                              <Button x:Name="RemoveAbuseKeyButton" Grid.Column="2" Content="{x:Static vm:AppText.RemoveAbuseKey}"
-                                      MinWidth="88" Command="{Binding RemoveAbuseKeyCommand}" />
-                            </Grid>
-                          </StackPanel>
-                        </Border>
-                        <TextBlock x:Name="KeysStatus" Classes="caption" Height="18" Text="{Binding KeysStatusText}"
-                                   Classes.placeholder="{Binding !HasKeysStatus}" TextTrimming="CharacterEllipsis"
-                                   AutomationProperties.LiveSetting="Polite" />
-                      </StackPanel>
+                      </Grid>
+                    </Border>
 
-                      <!-- Exceptions: Enter in the network or note box adds the network (handled in code-behind); Add is
-                           not a default button, so Enter anywhere else on the page adds nothing, and Enter never saves -->
-                      <StackPanel Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="2,0,2,4">
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="{x:Static vm:AppText.ExceptionsTitle}" Classes="section-title" />
-                            <TextBlock Text="{x:Static vm:AppText.ExceptionsMessage}" Classes="caption" TextWrapping="Wrap" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
-                            <Button x:Name="ExceptionsRevertButton" Content="{x:Static vm:AppText.Revert}" MinWidth="88"
-                                    Command="{Binding RevertExceptionsCommand}" />
-                            <Button x:Name="ExceptionsSaveButton" Content="{x:Static vm:AppText.SaveExceptions}" MinWidth="88"
-                                    Command="{Binding SaveExceptionsCommand}" />
-                          </StackPanel>
-                        </Grid>
-                        <!-- The network and note boxes sit over the list's columns: both start 16 in, and the 368 and 12
-                             match the rows' network column and spacing -->
-                        <Border x:Name="ExceptionsEditor" Classes="card compact" IsEnabled="{Binding CanEditInputs}">
-                          <Grid ColumnDefinitions="368,*,Auto" ColumnSpacing="12">
-                            <TextBox x:Name="NetworkBox" Classes="mono" Text="{Binding Exceptions.NetworkText}" MaxLength="64"
-                                     KeyDown="ExceptionBoxKeyDown"
-                                     PlaceholderText="{x:Static vm:AppText.ExceptionNetworkPlaceholder}"
-                                     AutomationProperties.Name="{x:Static vm:AppText.ExceptionNetworkName}" />
-                            <TextBox x:Name="NoteBox" Grid.Column="1" Text="{Binding Exceptions.NoteText}" MaxLength="200"
-                                     KeyDown="ExceptionBoxKeyDown"
-                                     PlaceholderText="{x:Static vm:AppText.ExceptionNotePlaceholder}"
-                                     AutomationProperties.Name="{x:Static vm:AppText.ExceptionNoteName}" />
-                            <Button x:Name="AddExceptionButton" Grid.Column="2" Content="{x:Static vm:AppText.AddException}"
-                                    MinWidth="88" Command="{Binding AddExceptionCommand}" />
-                          </Grid>
-                        </Border>
-                        <!-- Fixed height, so the page doesn't move when the line appears or goes -->
-                        <TextBlock x:Name="FeedbackTextBlock" Height="18" Classes="small" Text="{Binding Exceptions.FeedbackText}"
-                                   Classes.critical="{Binding Exceptions.IsFeedbackError}" Classes.secondary="{Binding !Exceptions.IsFeedbackError}"
-                                   Classes.placeholder="{Binding !Exceptions.HasFeedback}" TextTrimming="CharacterEllipsis"
-                                   AutomationProperties.LiveSetting="Polite" />
+                    <ScrollViewer x:Name="SettingsScroll" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsStarted}">
+                      <!-- The right margin keeps the scroll bar, which overlays the content, clear of the controls -->
+                      <Panel Margin="0,0,16,0">
 
-                        <!-- A fixed-height list: the card clips it and the scroll viewer scrolls it. Rows are one height, so
-                             virtualization holds. -->
-                        <Border x:Name="ExceptionsListCard" Classes="card" Padding="0" ClipToBounds="True" Height="216"
-                                IsEnabled="{Binding CanEditInputs}">
-                          <Panel>
-                            <TextBlock x:Name="ExceptionsEmpty" Text="{x:Static vm:AppText.ExceptionsEmpty}" Classes="caption"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !Exceptions.HasRows}" />
-                            <ScrollViewer x:Name="ExceptionsScroll" IsVisible="{Binding Exceptions.HasRows}">
-                              <ItemsControl x:Name="ExceptionItems" ItemsSource="{Binding Exceptions.Rows}">
-                                <ItemsControl.ItemsPanel>
-                                  <ItemsPanelTemplate>
-                                    <VirtualizingStackPanel />
-                                  </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                  <DataTemplate x:DataType="vm:ExceptionRow">
-                                    <!-- Transparent, so a right-click in a gap between
-                                         the columns still reaches the row's menu -->
-                                    <Border Classes="row" Background="Transparent">
-                                      <Border.ContextMenu>
-                                        <ContextMenu>
-                                          <!-- Level 1: the menu is itself an ItemsControl,
-                                               so the first one up is the menu, not the list -->
-                                          <MenuItem Header="{x:Static vm:AppText.CopyNetwork}"
-                                                    Command="{Binding $parent[ItemsControl;1].((vm:SettingsPageViewModel)DataContext).CopyExceptionNetworkCommand}"
-                                                    CommandParameter="{Binding}" />
-                                        </ContextMenu>
-                                      </Border.ContextMenu>
-                                      <!-- 368 fits the longest network, 46 characters of Geist Mono, so no network
-                                           trims at the minimum width; the note takes the rest and trims -->
-                                      <Grid ColumnDefinitions="368,*,Auto" ColumnSpacing="12">
-                                        <TextBlock Text="{Binding NetworkText}" Classes="mono" TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" ToolTip.Tip="{Binding NetworkText}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding NoteText}" Classes="caption" TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" ToolTip.Tip="{Binding NoteText}" />
-                                        <Button Grid.Column="2" Classes="subtle small" VerticalAlignment="Center"
-                                                Command="{Binding RemoveCommand}" ToolTip.Tip="{Binding RemoveName}"
-                                                AutomationProperties.Name="{Binding RemoveName}">
-                                          <ui:LineIcon Data="{StaticResource IconX}" Width="14" Height="14" />
-                                        </Button>
-                                      </Grid>
-                                    </Border>
-                                  </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                              </ItemsControl>
-                            </ScrollViewer>
-                          </Panel>
-                        </Border>
-                        <TextBlock x:Name="ExceptionsCountText" Classes="caption" Text="{Binding Exceptions.CountText}" />
-                        <TextBlock x:Name="ExceptionsStatus" Classes="small" Height="18" Text="{Binding ExceptionsStatusText}"
-                                   Classes.critical="{Binding IsExceptionsStatusError}" Classes.secondary="{Binding !IsExceptionsStatusError}"
-                                   Classes.placeholder="{Binding !HasExceptionsStatus}" TextTrimming="CharacterEllipsis"
-                                   AutomationProperties.LiveSetting="Polite" />
-                      </StackPanel>
+                        <!-- General -->
+                        <StackPanel x:Name="GeneralPanel" Spacing="24" IsVisible="{Binding IsGeneralTab}">
+                          <Border x:Name="SettingsCard" Classes="card">
+                            <StackPanel x:Name="SettingsInputs" Spacing="16" IsEnabled="{Binding CanEditInputs}">
 
-                    </StackPanel>
-                  </ScrollViewer>
+                              <!-- Export folder -->
+                              <StackPanel Spacing="8">
+                                <TextBlock Text="{x:Static vm:AppText.ExportFolderHeader}" Classes="body-strong" />
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                  <TextBlock x:Name="ExportFolderText" Classes="caption quaternary" Text="{Binding Settings.ExportFolder}"
+                                             TextTrimming="PathSegmentEllipsis" VerticalAlignment="Center"
+                                             ToolTip.Tip="{Binding Settings.ExportFolder}" />
+                                  <Button x:Name="ChooseFolderButton" Grid.Column="1" Content="{x:Static vm:AppText.ChooseFolder}"
+                                          Command="{Binding ChooseFolderCommand}" />
+                                  <Button x:Name="UseDefaultButton" Grid.Column="2" Content="{x:Static vm:AppText.UseDefault}"
+                                          Command="{Binding UseDefaultFolderCommand}" />
+                                </Grid>
+                              </StackPanel>
+
+                              <!-- IPv6 -->
+                              <StackPanel Spacing="8">
+                                <TextBlock Text="{x:Static vm:AppText.IPv6Header}" Classes="body-strong" />
+                                <CheckBox x:Name="IPv6EnabledBox" Content="{x:Static vm:AppText.IPv6Enabled}"
+                                          IsChecked="{Binding Settings.IPv6Enabled}" />
+                                <TextBlock Text="{x:Static vm:AppText.IPv6Caption}" Classes="caption" TextWrapping="Wrap" Margin="24,0,0,0" />
+                              </StackPanel>
+
+                              <!-- Large ranges -->
+                              <StackPanel Spacing="8">
+                                <TextBlock Text="{x:Static vm:AppText.LargeRangesHeader}" Classes="body-strong" />
+                                <CheckBox x:Name="LargeRangeCheckBox" Content="{x:Static vm:AppText.AskLargeRanges}"
+                                          IsChecked="{Binding Settings.LargeRangeCheckEnabled}" />
+                                <Grid ColumnDefinitions="*,120" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="12" Margin="24,0,0,0">
+                                  <TextBlock Text="{x:Static vm:AppText.IPv4PrefixLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                  <NumericUpDown x:Name="IPv4PrefixBox" Grid.Column="1" Minimum="1" Maximum="32" Increment="1" FormatString="0"
+                                                 Value="{Binding Settings.IPv4MinPrefix}" IsEnabled="{Binding Settings.LargeRangeCheckEnabled}"
+                                                 AutomationProperties.Name="{x:Static vm:AppText.IPv4PrefixLabel}" />
+                                  <TextBlock Grid.Row="1" Text="{x:Static vm:AppText.IPv6PrefixLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                  <NumericUpDown x:Name="IPv6PrefixBox" Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="128" Increment="1"
+                                                 FormatString="0" Value="{Binding Settings.IPv6MinPrefix}"
+                                                 IsEnabled="{Binding Settings.CanEditIPv6Prefix}"
+                                                 AutomationProperties.Name="{x:Static vm:AppText.IPv6PrefixLabel}" />
+                                </Grid>
+                              </StackPanel>
+
+                            </StackPanel>
+                          </Border>
+                        </StackPanel>
+
+                        <!-- Feeds -->
+                        <StackPanel x:Name="FeedsPanel" Spacing="24" IsVisible="{Binding IsFeedsTab}">
+                          <Border x:Name="FeedsCard" Classes="card">
+                            <StackPanel x:Name="FeedsInputs" Spacing="16" IsEnabled="{Binding CanEditInputs}">
+
+                              <!-- Write feed -->
+                              <vm:FeedTypesSection x:Name="FeedTypesSection" />
+
+                              <!-- ASN export -->
+                              <StackPanel Spacing="8">
+                                <TextBlock Text="{x:Static vm:AppText.AsnExportHeader}" Classes="body-strong" />
+                                <CheckBox x:Name="FortigateEnabledBox" Content="{x:Static vm:AppText.AsnExportWritesFeeds}"
+                                          IsChecked="{Binding Settings.FortigateEnabled}" />
+                                <StackPanel Spacing="8" Margin="24,0,0,0">
+                                  <CheckBox x:Name="FortigateIPv4Box" Content="{x:Static vm:AppText.IncludeIPv4}"
+                                            IsChecked="{Binding Settings.FortigateIncludeIPv4}" IsEnabled="{Binding Settings.FortigateEnabled}" />
+                                  <CheckBox x:Name="FortigateIPv6Box" Content="{x:Static vm:AppText.IncludeIPv6}"
+                                            IsChecked="{Binding Settings.FortigateIncludeIPv6}" IsEnabled="{Binding Settings.CanEditFortigateIPv6}" />
+                                  <CheckBox x:Name="FortigateSplitBox" Content="{x:Static vm:AppText.SplitByFamily}"
+                                            IsChecked="{Binding Settings.FortigateSplitByFamily}" IsEnabled="{Binding Settings.FortigateEnabled}" />
+                                </StackPanel>
+                              </StackPanel>
+
+                              <!-- AbuseIPDB -->
+                              <StackPanel Spacing="8">
+                                <TextBlock Text="{x:Static vm:AppText.AbuseIpDbHeader}" Classes="body-strong" />
+                                <Grid ColumnDefinitions="*,120" ColumnSpacing="12">
+                                  <TextBlock Text="{x:Static vm:AppText.AbuseIpDbKeepDaysLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                  <NumericUpDown x:Name="AbuseIpDbKeepDaysBox" Grid.Column="1" Minimum="1" Maximum="365" Increment="1"
+                                                 FormatString="0" Value="{Binding Settings.AbuseIpDbKeepDays}"
+                                                 AutomationProperties.Name="{x:Static vm:AppText.AbuseIpDbKeepDaysLabel}" />
+                                </Grid>
+                                <TextBlock Text="{x:Static vm:AppText.AbuseIpDbKeepDaysCaption}" Classes="caption" TextWrapping="Wrap" />
+                              </StackPanel>
+
+                            </StackPanel>
+                          </Border>
+                        </StackPanel>
+
+                        <!-- The Blob Storage card stays on while a save runs: its commands are off while work runs, and
+                             a disabled card would dim Test's busy state and drop its tooltips -->
+                        <StackPanel x:Name="PublishingPanel" Spacing="24" IsVisible="{Binding IsPublishingTab}">
+
+                          <!-- Set link…, Remove, Test and Set read link… act at once; the upload link is never
+                               shown -->
+                          <StackPanel Spacing="8">
+                            <StackPanel Spacing="2" Margin="2,0,2,4">
+                              <TextBlock Text="{x:Static vm:AppText.BlobHeader}" Classes="section-title" />
+                              <TextBlock Text="{x:Static vm:AppText.BlobCaption}" Classes="caption" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Border x:Name="BlobCard" Classes="card">
+                              <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                  <TextBlock x:Name="BlobLinkStatus" Text="{Binding BlobLinkStatusText}" VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding BlobLinkStatusText}" />
+                                  <Button x:Name="SetBlobLinkButton" Grid.Column="1" Content="{x:Static vm:AppText.SetBlobLink}"
+                                          MinWidth="88" Command="{Binding SetBlobLinkCommand}" />
+                                  <Button x:Name="RemoveBlobLinkButton" Grid.Column="2" Content="{x:Static vm:AppText.RemoveBlobLink}"
+                                          MinWidth="88" Command="{Binding RemoveBlobLinkCommand}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                  <TextBlock x:Name="BlobTestCaption" Text="{x:Static vm:AppText.BlobTestCaption}" Classes="caption"
+                                             VerticalAlignment="Center" TextWrapping="Wrap" />
+                                  <Button x:Name="TestBlobLinkButton" Grid.Column="1" Content="{Binding TestButtonText}"
+                                          MinWidth="88" Command="{Binding TestBlobLinkCommand}" />
+                                </Grid>
+                                <TextBlock x:Name="BlobQueueElsewhere" Classes="small caution" Height="18"
+                                           Text="{Binding BlobQueueText}" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding BlobQueueText}"
+                                           Classes.placeholder="{Binding !HasBlobQueueElsewhere}" />
+
+                                <!-- One height: Testing, the last result or the lasting state; the detail takes two
+                                     lines, as a save's with what the Test found runs past one -->
+                                <Border x:Name="BlobStatus" Classes="infobar" Height="80"
+                                        Classes.success="{Binding IsBlobResultSuccess}" Classes.warning="{Binding IsBlobResultWarning}"
+                                        Classes.error="{Binding IsBlobResultError}">
+                                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                    <ui:LineIcon Classes="severity" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                      <TextBlock x:Name="BlobResultTitle" Classes="body-strong" Text="{Binding BlobResultTitle}"
+                                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding BlobResultTitle}"
+                                                 AutomationProperties.LiveSetting="Polite" />
+                                      <TextBlock x:Name="BlobResultDetail" Classes="small" Text="{Binding BlobResultDetail}"
+                                                 TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                 ToolTip.Tip="{Binding BlobResultDetail}" AutomationProperties.LiveSetting="Polite" />
+                                    </StackPanel>
+                                  </Grid>
+                                </Border>
+
+                                <!-- The read link: the saved one, as the firewalls get it, set by its button and
+                                     saved at once -->
+                                <StackPanel Spacing="8">
+                                  <TextBlock Text="{x:Static vm:AppText.BlobReadLinkHeader}" Classes="body-strong" />
+                                  <TextBlock Text="{x:Static vm:AppText.BlobReadLinkCaption}" Classes="caption" TextWrapping="Wrap" />
+                                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <TextBlock x:Name="BlobReadLinkText" Classes="mono" VerticalAlignment="Center"
+                                               Text="{Binding ReadLinkText}" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding ReadLinkText}"
+                                               AutomationProperties.Name="{x:Static vm:AppText.BlobReadLinkName}" />
+                                    <Button x:Name="SetReadLinkButton" Grid.Column="1" Content="{x:Static vm:AppText.SetReadLink}"
+                                            Command="{Binding SetReadLinkCommand}" />
+                                  </Grid>
+                                  <!-- As tall as the longest note at the smallest width, so the card doesn't move
+                                       as the note changes -->
+                                  <TextBlock x:Name="BlobReadLinkNote" Classes="small secondary" Height="32" TextWrapping="Wrap"
+                                             MaxLines="2" TextTrimming="CharacterEllipsis"
+                                             Text="{Binding ReadLinkNote.Text}"
+                                             ToolTip.Tip="{Binding ReadLinkNote.Text}"
+                                             Classes.critical="{Binding ReadLinkNote.IsError}"
+                                             Classes.caution="{Binding ReadLinkNote.IsCaution}"
+                                             Classes.placeholder="{Binding !ReadLinkNote.HasNote}"
+                                             AutomationProperties.LiveSetting="Polite" />
+                                  <TextBlock x:Name="BlobReadLinkResult" Classes="small secondary" Height="32" TextWrapping="Wrap"
+                                             MaxLines="2" TextTrimming="CharacterEllipsis"
+                                             Text="{Binding ReadLinkResultText}"
+                                             Classes.critical="{Binding IsReadLinkResultError}"
+                                             Classes.placeholder="{Binding !HasReadLinkResult}"
+                                             ToolTip.Tip="{Binding ReadLinkResultText}"
+                                             AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                              </StackPanel>
+                            </Border>
+                          </StackPanel>
+
+                          <!-- Refresh all -->
+                          <StackPanel Spacing="8">
+                            <TextBlock Text="{x:Static vm:AppText.RefreshAllHeader}" Classes="section-title" Margin="2,0,2,4" />
+                            <Border x:Name="RefreshAllCard" Classes="card" IsEnabled="{Binding CanEditInputs}">
+                              <StackPanel Spacing="8">
+                                <CheckBox x:Name="RefreshAllOnTimerBox" Content="{x:Static vm:AppText.RefreshAllOnTimer}"
+                                          IsChecked="{Binding Settings.RefreshAllOnTimer}"
+                                          AutomationProperties.Name="{x:Static vm:AppText.RefreshAllOnTimer}" />
+                                <Grid ColumnDefinitions="*,120" ColumnSpacing="12" Margin="24,0,0,0">
+                                  <TextBlock Text="{x:Static vm:AppText.RefreshAllEveryHoursLabel}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                  <NumericUpDown x:Name="RefreshAllEveryHoursBox" Grid.Column="1" Minimum="1" Maximum="24" Increment="1"
+                                                 FormatString="0" Value="{Binding Settings.RefreshAllEveryHours}"
+                                                 IsEnabled="{Binding Settings.CanEditRefreshAllHours}"
+                                                 AutomationProperties.Name="{x:Static vm:AppText.RefreshAllEveryHoursLabel}" />
+                                </Grid>
+                                <TextBlock Text="{x:Static vm:AppText.RefreshAllTimerCaption}" Classes="caption" TextWrapping="Wrap" Margin="24,0,0,0" />
+                              </StackPanel>
+                            </Border>
+                          </StackPanel>
+                        </StackPanel>
+
+                        <!-- API keys: Reset token, Set key… and Remove act at once -->
+                        <StackPanel x:Name="KeysPanel" Spacing="24" IsVisible="{Binding IsKeysTab}">
+                          <StackPanel Spacing="8">
+                            <TextBlock Text="{x:Static vm:AppText.KeysCaption}" Classes="caption" TextWrapping="Wrap" Margin="2,0" />
+                            <Border x:Name="KeysCard" Classes="card">
+                              <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                  <TextBlock x:Name="TokenStatus" Text="{Binding TokenStatusText}" VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" />
+                                  <Button x:Name="ResetTokenButton" Grid.Column="1" Content="{x:Static vm:AppText.ResetTokenButton}"
+                                          MinWidth="88" Command="{Binding ResetTokenCommand}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                  <TextBlock x:Name="AbuseKeyStatus" Text="{Binding AbuseKeyStatusText}" VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding AbuseKeyStatusText}" />
+                                  <Button x:Name="SetAbuseKeyButton" Grid.Column="1" Content="{x:Static vm:AppText.SetAbuseKey}"
+                                          MinWidth="88" Command="{Binding SetAbuseKeyCommand}" />
+                                  <Button x:Name="RemoveAbuseKeyButton" Grid.Column="2" Content="{x:Static vm:AppText.RemoveAbuseKey}"
+                                          MinWidth="88" Command="{Binding RemoveAbuseKeyCommand}" />
+                                </Grid>
+                              </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="KeysStatus" Classes="caption" Height="18" Text="{Binding KeysStatusText}"
+                                       Classes.placeholder="{Binding !HasKeysStatus}" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.LiveSetting="Polite" />
+                          </StackPanel>
+                        </StackPanel>
+
+                        <!-- Enter in the network or note box adds the network (code-behind); Add is not a default
+                             button, so Enter anywhere else on the page adds nothing, and Enter never saves -->
+                        <StackPanel x:Name="ExceptionsPanel" Spacing="24" IsVisible="{Binding IsExceptionsTab}">
+                          <StackPanel Spacing="8">
+                            <TextBlock Text="{x:Static vm:AppText.ExceptionsMessage}" Classes="caption" TextWrapping="Wrap" Margin="2,0" />
+                            <!-- The network and note boxes sit over the list's columns: both start 16 in, and the
+                                 368 and 12 match the rows' network column and spacing -->
+                            <Border x:Name="ExceptionsEditor" Classes="card compact" IsEnabled="{Binding CanEditInputs}">
+                              <Grid ColumnDefinitions="368,*,Auto" ColumnSpacing="12">
+                                <TextBox x:Name="NetworkBox" Classes="mono" Text="{Binding Exceptions.NetworkText}" MaxLength="64"
+                                         KeyDown="ExceptionBoxKeyDown"
+                                         PlaceholderText="{x:Static vm:AppText.ExceptionNetworkPlaceholder}"
+                                         AutomationProperties.Name="{x:Static vm:AppText.ExceptionNetworkName}" />
+                                <TextBox x:Name="NoteBox" Grid.Column="1" Text="{Binding Exceptions.NoteText}" MaxLength="200"
+                                         KeyDown="ExceptionBoxKeyDown"
+                                         PlaceholderText="{x:Static vm:AppText.ExceptionNotePlaceholder}"
+                                         AutomationProperties.Name="{x:Static vm:AppText.ExceptionNoteName}" />
+                                <Button x:Name="AddExceptionButton" Grid.Column="2" Content="{x:Static vm:AppText.AddException}"
+                                        MinWidth="88" Command="{Binding AddExceptionCommand}" />
+                              </Grid>
+                            </Border>
+                            <!-- Fixed height, so the page doesn't move when the line appears or goes -->
+                            <TextBlock x:Name="FeedbackTextBlock" Height="18" Classes="small" Text="{Binding Exceptions.FeedbackText}"
+                                       Classes.critical="{Binding Exceptions.IsFeedbackError}" Classes.secondary="{Binding !Exceptions.IsFeedbackError}"
+                                       Classes.placeholder="{Binding !Exceptions.HasFeedback}" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.LiveSetting="Polite" />
+
+                            <!-- A fixed-height list: the card clips it and the scroll viewer scrolls it. Rows are one
+                                 height, so virtualization holds. -->
+                            <Border x:Name="ExceptionsListCard" Classes="card" Padding="0" ClipToBounds="True" Height="216"
+                                    IsEnabled="{Binding CanEditInputs}">
+                              <Panel>
+                                <TextBlock x:Name="ExceptionsEmpty" Text="{x:Static vm:AppText.ExceptionsEmpty}" Classes="caption"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !Exceptions.HasRows}" />
+                                <ScrollViewer x:Name="ExceptionsScroll" IsVisible="{Binding Exceptions.HasRows}">
+                                  <ItemsControl x:Name="ExceptionItems" ItemsSource="{Binding Exceptions.Rows}">
+                                    <ItemsControl.ItemsPanel>
+                                      <ItemsPanelTemplate>
+                                        <VirtualizingStackPanel />
+                                      </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate x:DataType="vm:ExceptionRow">
+                                        <!-- Transparent, so a right-click in a gap between
+                                             the columns still reaches the row's menu -->
+                                        <Border Classes="row" Background="Transparent">
+                                          <Border.ContextMenu>
+                                            <ContextMenu>
+                                              <!-- Level 1: the menu is itself an ItemsControl,
+                                                   so the first one up is the menu, not the list -->
+                                              <MenuItem Header="{x:Static vm:AppText.CopyNetwork}"
+                                                        Command="{Binding $parent[ItemsControl;1].((vm:SettingsPageViewModel)DataContext).CopyExceptionNetworkCommand}"
+                                                        CommandParameter="{Binding}" />
+                                            </ContextMenu>
+                                          </Border.ContextMenu>
+                                          <!-- 368 fits the longest network, 46 characters of Geist Mono, so no network
+                                               trims at the minimum width; the note takes the rest and trims -->
+                                          <Grid ColumnDefinitions="368,*,Auto" ColumnSpacing="12">
+                                            <TextBlock Text="{Binding NetworkText}" Classes="mono" TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" ToolTip.Tip="{Binding NetworkText}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding NoteText}" Classes="caption" TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" ToolTip.Tip="{Binding NoteText}" />
+                                            <Button Grid.Column="2" Classes="subtle small" VerticalAlignment="Center"
+                                                    Command="{Binding RemoveCommand}" ToolTip.Tip="{Binding RemoveName}"
+                                                    AutomationProperties.Name="{Binding RemoveName}">
+                                              <ui:LineIcon Data="{StaticResource IconX}" Width="14" Height="14" />
+                                            </Button>
+                                          </Grid>
+                                        </Border>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </ScrollViewer>
+                              </Panel>
+                            </Border>
+                            <TextBlock x:Name="ExceptionsCountText" Classes="caption" Text="{Binding Exceptions.CountText}" />
+                          </StackPanel>
+                        </StackPanel>
+
+                      </Panel>
+                    </ScrollViewer>
+                  </DockPanel>
                 </Grid>
               </Panel>
             </Grid>

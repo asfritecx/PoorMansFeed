@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.History;
 using PoorMansFeed.Core.ModSecurity;
@@ -35,6 +36,7 @@ internal sealed class ConfigStore : IAbuseAccounting, IDisposable
     // Start fresh
     private const string RuleIdsKey = "modsecurity_rule_ids";
     private const string SavedFeedsKey = "saved_feeds";
+    private const string BlobUploadsKey = "blob_uploads";
 
     private static readonly ConfigSection[] Sections = [ConfigSection.Settings, ConfigSection.Exceptions, ConfigSection.Accounting];
 
@@ -332,7 +334,10 @@ internal sealed class ConfigStore : IAbuseAccounting, IDisposable
             if (read != ConfigOpenState.Opened)
                 return read;
 
-            snapshot = snapshot! with { RuleIds = ReadRuleIds(conn, seal), SavedFeeds = ReadSavedFeeds(conn, seal) };
+            snapshot = snapshot! with
+            {
+                RuleIds = ReadRuleIds(conn, seal), SavedFeeds = ReadSavedFeeds(conn, seal), BlobUploads = ReadBlobUploads(conn, seal),
+            };
             return Finish(conn, seal, snapshot, paths, time, out store);
         }
         finally
@@ -422,7 +427,7 @@ internal sealed class ConfigStore : IAbuseAccounting, IDisposable
             string fileId = ConfigSeal.NewFileId();
             seal = new ConfigSeal(key, fileId);
             var snapshot = new ConfigSnapshot(settings, exceptions, AbuseAccounting.Empty, IpInfoDownloads.Empty,
-                                              ModSecurityRuleIds.Empty, SavedFeedList.Empty);
+                                              ModSecurityRuleIds.Empty, SavedFeedList.Empty, BlobUploadRecord.Empty);
             string now = Stamp(time);
 
             using (SqliteTransaction tx = conn.BeginTransaction())
@@ -694,7 +699,7 @@ internal sealed class ConfigStore : IAbuseAccounting, IDisposable
         }
 
         snapshot = new ConfigSnapshot(SettingsStore.Normalise(settings), exceptions, accounting, downloads,
-                                      ModSecurityRuleIds.Empty, SavedFeedList.Empty);
+                                      ModSecurityRuleIds.Empty, SavedFeedList.Empty, BlobUploadRecord.Empty);
         return ConfigOpenState.Opened;
     }
 
@@ -925,6 +930,75 @@ internal sealed class ConfigStore : IAbuseAccounting, IDisposable
 
         Trace.TraceWarning("config.db: its saved feeds can't be read, so they are left as they are.");
         return SavedFeedList.Unavailable;
+    }
+
+    internal BlobUploadRecord BlobUploads => _snapshot.BlobUploads;
+
+    /// <summary>
+    /// Saved before it returns. A record from a later version refuses before <paramref name="change"/> is called, and a
+    /// change that gives the same record writes nothing.
+    /// </summary>
+    internal BlobRecordFailure ChangeBlobUploads(Func<BlobUploadRecord, BlobUploadRecord> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        lock (_gate)
+        {
+            if (_disposed)
+                return BlobRecordFailure.StorageError;
+
+            BlobUploadRecord current = _snapshot.BlobUploads;
+            if (current.IsNewer)
+                return BlobRecordFailure.Newer;
+            BlobUploadRecord next = change(current) ?? throw new InvalidOperationException("The change gave no record.");
+            if (ReferenceEquals(next, current))
+                return BlobRecordFailure.None;
+
+            byte[] blob = _seal.Seal(ConfigSection.BlobUploads, SchemaVersion, next.ToJson());
+            string value = Convert.ToBase64String(blob);
+            try
+            {
+                using SqliteTransaction tx = _conn.BeginTransaction();
+                SetMetadata(_conn, tx, BlobUploadsKey, value);
+                BeforeCommit?.Invoke();
+                tx.Commit();
+            }
+            catch (Exception ex) when (IsStorageFailure(ex))
+            {
+                StateOf(ex, "save the Blob Storage upload record");
+                return BlobRecordFailure.StorageError;
+            }
+
+            _snapshot = _snapshot with { BlobUploads = next };
+            return BlobRecordFailure.None;
+        }
+    }
+
+    /// <summary>
+    /// The record is a cache: a later version is kept and refuses every change; any other value that won't open or
+    /// read gives Empty, and the next change replaces it. The launch goes on either way.
+    /// </summary>
+    private static BlobUploadRecord ReadBlobUploads(SqliteConnection conn, ConfigSeal seal)
+    {
+        using SqliteCommand cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT value FROM metadata WHERE key = $key;";
+        cmd.Parameters.Add("$key", SqliteType.Text).Value = BlobUploadsKey;
+        if (cmd.ExecuteScalar() is not string value)
+            return BlobUploadRecord.Empty;
+
+        var blob = new byte[value.Length * 3 / 4 + 3];
+        bool newer = false;
+        if (Convert.TryFromBase64String(value, blob, out int length)
+            && seal.TryOpen(ConfigSection.BlobUploads, SchemaVersion, blob.AsSpan(0, length), out byte[]? json)
+            && BlobUploadRecord.TryRead(json, out newer) is { } record)
+            return record;
+
+        if (newer)
+        {
+            Trace.TraceWarning("config.db: its Blob Storage upload record is from a later version, so it is kept as it is.");
+            return BlobUploadRecord.Newer;
+        }
+        Trace.TraceWarning("config.db: its Blob Storage upload record can't be read, so the next upload replaces it.");
+        return BlobUploadRecord.Empty;
     }
 
     private static byte[] Plaintext(ConfigSection section, ConfigSnapshot snapshot) => section switch

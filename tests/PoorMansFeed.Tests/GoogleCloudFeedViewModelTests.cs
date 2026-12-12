@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudFeeds;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.GoogleCloud;
@@ -124,7 +125,7 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
 
         await vm.WriteFeedCommand.ExecuteAsync(null);
 
-        Assert.Equal("The exceptions list couldn't be read, so no feed was written. Open Settings to fix it.", vm.ActionText);
+        Assert.Equal("The exceptions list couldn't be read, so no feed was written. Open the Exceptions tab of Settings to fix it.", vm.ActionText);
         Assert.False(Directory.EnumerateFiles(_folder, "*", SearchOption.AllDirectories).Any());
     }
 
@@ -191,6 +192,111 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
         await vm.WriteFeedCommand.ExecuteAsync(null);
         Assert.Equal("Wrote 1 range to 1 file", vm.ActionText);
         Assert.Equal(3, unsaved.Reads);
+    }
+
+    private static readonly BlobUploadOutcome UploadedOne =
+        new(true, 1, 0, BlobUploadFailure.None, null, false, null, false, BlobLinkProblem.None);
+
+    // The real service writes on the thread pool, so the upload starts after the command's first await returns
+    private static async Task UploadStartedAsync(FakeBlobPublisher blob)
+    {
+        for (int i = 0; i < 500 && blob.UploadFilesCalls == 0; i++)
+            await Task.Delay(10);
+        Assert.Equal(1, blob.UploadFilesCalls);
+    }
+
+    [Fact]
+    public async Task A_Write_Uploads_Its_Files_And_The_Line_Carries_The_Outcome()
+    {
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedOne, UploadFilesGate = hold };
+        var gate = new WorkGate();
+        GoogleCloudFeedViewModel vm = await CheckedAsync(gate: gate, blob: blob);
+
+        Task write = vm.WriteFeedCommand.ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+
+        string file = Path.Combine(_folder, "fortigate", "GoogleCloud_us-central1_ipv4.txt");
+        Assert.Equal([new FeedUploadFile(file, SavedFeedWriteProof.HashOf(File.ReadAllText(file)))], blob.LastFiles);
+        Assert.Equal("Wrote 1 range to 1 file. " + AppText.BlobUploading, vm.ActionText);
+        Assert.True(vm.IsWorking);
+        Assert.True(gate.IsPageWorking);
+        Assert.False(vm.WriteFeedCommand.CanExecute(null));
+        hold.SetResult();
+        await write.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(AppText.WithUpload("Wrote 1 range to 1 file", AppText.BlobUploadSentence(UploadedOne)), vm.ActionText);
+        Assert.False(vm.IsWorking);
+        Assert.False(gate.IsPageWorking);
+    }
+
+    [Fact]
+    public async Task A_Write_With_No_Upload_Link_Keeps_Its_Line()
+    {
+        var blob = new FakeBlobPublisher { HasUploadLink = false, UploadFilesResult = UploadedOne };
+        GoogleCloudFeedViewModel vm = await CheckedAsync(blob: blob);
+
+        await vm.WriteFeedCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.Equal("Wrote 1 range to 1 file", vm.ActionText);
+    }
+
+    [Fact]
+    public async Task A_Failed_Write_Uploads_Nothing()
+    {
+        _ipinfo.Exceptions = ExceptionList.Unreadable;
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedOne };
+        GoogleCloudFeedViewModel vm = await CheckedAsync(blob: blob);
+
+        await vm.WriteFeedCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.DoesNotContain("Blob Storage", vm.ActionText);
+    }
+
+    [Fact]
+    public async Task An_Upload_Failure_Never_Calls_The_Written_Feed_Failed()
+    {
+        var blob = new FakeBlobPublisher { ThrowOnUploadFiles = new InvalidOperationException("boom") };
+        GoogleCloudFeedViewModel vm = await CheckedAsync(blob: blob);
+
+        await vm.WriteFeedCommand.ExecuteAsync(null);
+
+        BlobUploadOutcome failed = new(true, 0, 0, BlobUploadFailure.ServiceError, null, false, null, false, BlobLinkProblem.None);
+        Assert.Equal(AppText.WithUpload("Wrote 1 range to 1 file", AppText.BlobUploadSentence(failed)), vm.ActionText);
+    }
+
+    [Fact]
+    public async Task An_Upload_Stopped_By_The_Close_Says_So()
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedOne, UploadFilesGate = new TaskCompletionSource() };
+        GoogleCloudFeedViewModel vm = await CheckedAsync(blob: blob);
+
+        Task write = vm.WriteFeedCommand.ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+        await blob.StopAsync();
+        await write.WaitAsync(TimeSpan.FromSeconds(5));
+
+        BlobUploadOutcome stopped = new(true, 0, 0, BlobUploadFailure.Stopped, null, false, null, false, BlobLinkProblem.None);
+        Assert.Equal(AppText.WithUpload("Wrote 1 range to 1 file", AppText.BlobUploadSentence(stopped)), vm.ActionText);
+        Assert.False(vm.IsWorking);
+    }
+
+    [Fact]
+    public async Task An_Upload_Ended_By_The_Pages_Dispose_Shows_Nothing_More()
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedOne, UploadFilesGate = new TaskCompletionSource() };
+        GoogleCloudFeedViewModel vm = await CheckedAsync(blob: blob);
+
+        Task write = vm.WriteFeedCommand.ExecuteAsync(null);
+        await UploadStartedAsync(blob);
+        string uploading = vm.ActionText;
+        vm.Dispose();
+        await write.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(blob.LastToken.IsCancellationRequested);
+        Assert.Equal(uploading, vm.ActionText);
     }
 
     // The note describes what the write read: a save or an edit while the write runs doesn't change it
@@ -327,7 +433,7 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
 
         await vm.WriteFeedCommand.ExecuteAsync(null);
 
-        Assert.Equal("Nothing was written" + Dash + "no feed type is ticked in Settings"
+        Assert.Equal("Nothing was written" + Dash + "no feed type is ticked on the Feeds tab of Settings"
             + (unsavedEdits ? AppText.UnsavedSettingsNote : ""), vm.ActionText);
     }
 
@@ -551,6 +657,7 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
 
         Assert.Equal(1, ui.ConfigureFeedsAsks);
         Assert.Equal(1, ui.SettingsPageShows);
+        Assert.Equal(SettingsTab.Feeds, ui.LastSettingsTab);
         Assert.False(Directory.EnumerateFiles(_folder, "*", SearchOption.AllDirectories).Any());
     }
 
@@ -1142,10 +1249,11 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
     }
 
     private async Task<GoogleCloudFeedViewModel> CheckedAsync(
-        FakeUi? ui = null, IWorkGate? gate = null, IUnsavedSettings? unsaved = null, IGoogleCloudFeedService? feeds = null)
+        FakeUi? ui = null, IWorkGate? gate = null, IUnsavedSettings? unsaved = null, IGoogleCloudFeedService? feeds = null,
+        FakeBlobPublisher? blob = null)
     {
         feeds ??= new GoogleCloudFeedService(_ipinfo, _http, new CoreOptions(), new FakeTimeProvider(), null, _folder);
-        var vm = new GoogleCloudFeedViewModel(feeds, _ipinfo, ui ?? new FakeUi(), gate ?? new WorkGate(), _folder, unsaved);
+        var vm = new GoogleCloudFeedViewModel(feeds, _ipinfo, ui ?? new FakeUi(), gate ?? new WorkGate(), _folder, unsaved, blob);
         await vm.ActivateAsync();
         vm.SelectedRegion = vm.Regions.Single(region => region.Scope.Id == "us-central1");
         await vm.CheckCommand.ExecuteAsync(null);

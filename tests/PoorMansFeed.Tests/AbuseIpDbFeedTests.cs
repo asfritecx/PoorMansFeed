@@ -1099,6 +1099,55 @@ public sealed class AbuseIpDbFeedTests : IDisposable
     }
 
     [Fact]
+    public async Task HeaderOnlyText_is_what_Retire_feed_writes_but_for_the_emptied_line_for_each_type_and_family()
+    {
+        _ipinfo.Settings = _ipinfo.Settings with { WriteFortigateFeeds = true, WriteModSecurityLists = true };
+        Seed(Generated, Downloaded, Entry("8.8.8.8", 50), Entry("2001:4860::8888", 50));
+        AbuseIpDbService service = Service();
+        Assert.Equal(AbuseFeedWriteFailure.None, (await service.WriteFeedAsync(CancellationToken.None)).Failure);
+        _time.Advance(TimeSpan.FromMinutes(7));
+
+        Assert.Equal(AbuseFeedWriteFailure.None, (await service.EmptyFeedAsync(CancellationToken.None)).Failure);
+        const string emptiedLine = "# Emptied: the storage container could be read without a link, so no address is listed here";
+
+        foreach (string key in AbuseIpDbFeedWriter.RollingKeys)
+        {
+            Assert.True(AbuseIpDbFeedWriter.TryReadRollingKey(key, out FeedType type, out bool ipv6));
+            Assert.Equal(AbuseIpDbFeedWriter.PathFor(ExportFolder, type, ipv6),
+                Path.Combine(ExportFolder, key.Replace('/', Path.DirectorySeparatorChar)));
+            string retired = Encoding.UTF8.GetString(File.ReadAllBytes(AbuseIpDbFeedWriter.PathFor(ExportFolder, type, ipv6)));
+            string emptied = AbuseIpDbFeedWriter.HeaderOnlyText(type, ipv6, _time.GetUtcNow());
+            Assert.Single(retired.Split('\n'), line => line == RetiredFeedWriter.RetiredLine);
+            Assert.Single(emptied.Split('\n'), line => line == emptiedLine);
+            Assert.DoesNotContain(RetiredFeedWriter.RetiredLine, emptied, StringComparison.Ordinal);
+            string expected = retired.Replace(RetiredFeedWriter.RetiredLine, emptiedLine, StringComparison.Ordinal);
+            Assert.Equal(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(emptied));
+        }
+    }
+
+    [Fact]
+    public void The_rolling_keys_are_the_four_files_in_order_and_no_other_key_reads_as_one()
+    {
+        Assert.Equal(
+        [
+            "fortigate/AbuseIPDB_rolling_ipv4.txt", "fortigate/AbuseIPDB_rolling_ipv6.txt",
+            "modsecurity/AbuseIPDB_rolling_ipv4.txt", "modsecurity/AbuseIPDB_rolling_ipv6.txt",
+        ], AbuseIpDbFeedWriter.RollingKeys);
+        Assert.True(AbuseIpDbFeedWriter.TryReadRollingKey("modsecurity/AbuseIPDB_rolling_ipv6.txt", out FeedType type, out bool ipv6));
+        Assert.Equal((FeedType.ModSecurity, true), (type, ipv6));
+
+        foreach (string other in new[]
+        {
+            "", "fortigate/AbuseIPDB_rolling.txt", "Fortigate/AbuseIPDB_rolling_ipv4.txt", "fortigate/abuseipdb_rolling_ipv4.txt",
+            "fortigate/AbuseIPDB_rolling_ipv4.txt ", "fortigate\\AbuseIPDB_rolling_ipv4.txt", "AbuseIPDB_rolling_ipv4.txt",
+            "fortigate/AS13335_ipv4.txt", "other/AbuseIPDB_rolling_ipv4.txt", "fortigate/AbuseIPDB_rolling_ipv4",
+        })
+        {
+            Assert.False(AbuseIpDbFeedWriter.TryReadRollingKey(other, out _, out _), other);
+        }
+    }
+
+    [Fact]
     public async Task A_written_feed_its_header_only_file_and_an_emptied_feed_are_all_LF_lines_with_no_CR()
     {
         Seed(Generated, Downloaded, Entry("8.8.8.8", 50), Entry("2001:4860::8888", 50));
@@ -1408,7 +1457,9 @@ public sealed class AbuseIpDbFeedTests : IDisposable
     private static string Header(string family, int entries, bool downloaded = true) =>
         HeaderLines(family, entries, downloaded, "# Kept: addresses listed within 30 days of the last download");
 
-    /// <summary>The header of a file Retire feed wrote: no download line, and the Retired line in place of Kept.</summary>
+    /// <summary>
+    /// The header of a file Retire feed wrote: no download line, and the Retired line in place of Kept.
+    /// </summary>
     private static string EmptiedHeader(string family) =>
         HeaderLines(family, 0, downloaded: false, "# Retired by hand: no address is listed until the feed is written again");
 
@@ -1484,7 +1535,9 @@ public sealed class AbuseIpDbFeedTests : IDisposable
 
     private static string Sha(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
-    /// <summary>Inserts count rows of 8.x.x.x addresses (8.0.0.1 upwards), all last seen at the given Unix seconds.</summary>
+    /// <summary>
+    /// Inserts count rows of 8.x.x.x addresses (8.0.0.1 upwards), all last seen at the given Unix seconds.
+    /// </summary>
     private static string InsertManySql(int count, string seen) => $"""
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {count})
         INSERT INTO addresses SELECT unhex(printf('08%06X', i)), {seen}, {seen}, 50, NULL, NULL FROM n WHERE true
@@ -1530,7 +1583,9 @@ public sealed class AbuseIpDbFeedTests : IDisposable
             "{\"ipAddress\":\"" + address + "\",\"abuseConfidenceScore\":100,\"lastReportedAt\":\"2026-10-19T06:00:00+00:00\"}"))
         + "]}";
 
-    /// <summary>Answers each request with an async function, so a test can hold a download inside its request.</summary>
+    /// <summary>
+    /// Answers each request with an async function, so a test can hold a download inside its request.
+    /// </summary>
     private sealed class HeldHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         private int _calls;

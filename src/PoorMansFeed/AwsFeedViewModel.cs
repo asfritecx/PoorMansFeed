@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.Aws;
 using PoorMansFeed.Core.CloudFeeds;
 
@@ -33,8 +34,9 @@ public sealed class AwsFeedViewModel : CloudFeedPageViewModel
     private IReadOnlyList<AwsRegionOption> _regions = [];
 
     public AwsFeedViewModel(IAwsFeedService feeds, IIpInfoService ipinfo, IUiServices ui, TimeProvider time,
-                            IWorkGate gate, string? defaultExportFolder = null, IUnsavedSettings? unsaved = null)
-        : base(feeds, ipinfo, ui, defaultExportFolder, AppText.AwsLoading, gate, unsaved)
+                            IWorkGate gate, string? defaultExportFolder = null, IUnsavedSettings? unsaved = null,
+                            IBlobPublisher? blob = null)
+        : base(feeds, ipinfo, ui, defaultExportFolder, AppText.AwsLoading, gate, unsaved, blob)
     {
         _aws = feeds;
         _ipinfo = ipinfo;

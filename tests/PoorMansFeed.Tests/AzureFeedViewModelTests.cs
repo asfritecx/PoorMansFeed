@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.Azure;
 using PoorMansFeed.Core.CloudFeeds;
 using Microsoft.Extensions.Time.Testing;
@@ -443,8 +444,30 @@ public sealed class AzureFeedViewModelTests : IDisposable
         Assert.Empty(vm.Rows);
     }
 
+    [Fact]
+    public async Task A_Write_Uploads_Its_Files_And_The_Line_Carries_The_Outcome()
+    {
+        BlobUploadOutcome uploaded = new(true, 2, 0, BlobUploadFailure.None, null, false, null, false, BlobLinkProblem.None);
+        var blob = new FakeBlobPublisher { UploadFilesResult = uploaded };
+        AzureFeedViewModel vm = Vm(Feeds(AzureTestData.Catalogue()), blob);
+        await vm.ActivateAsync();
+        vm.SelectedService = vm.Services.Single(service => service.BaseName == "Storage");
+        vm.SelectedRegion = vm.Regions.Single(region => region.TagName == "Storage.SoutheastAsia");
+        await vm.CheckCommand.ExecuteAsync(null);
+
+        await vm.WriteFeedCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, blob.UploadFilesCalls);
+        Assert.Contains(blob.LastFiles!, file => file.Path.EndsWith("Azure_Storage_SoutheastAsia_ipv4.txt", StringComparison.Ordinal)
+                                                && file.Sha256 is not null);
+        Assert.Equal(AppText.WithUpload(AppText.CloudFeedWritten(3, 2), AppText.BlobUploadSentence(uploaded)), vm.ActionText);
+    }
+
     private AzureFeedViewModel Vm(FakeAzureFeedService feeds) =>
         new(feeds, _ipinfo, _ui, _time, new WorkGate(), _temp.ExportFolder);
+
+    private AzureFeedViewModel Vm(FakeAzureFeedService feeds, IBlobPublisher blob) =>
+        new(feeds, _ipinfo, _ui, _time, new WorkGate(), _temp.ExportFolder, blob: blob);
 
     /// <summary>A fake whose cache holds the catalogue and whose update check reports "up to date".</summary>
     private FakeAzureFeedService Feeds(AzureTagCatalogue? cached)

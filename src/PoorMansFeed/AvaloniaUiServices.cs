@@ -3,6 +3,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using GraphiteUi;
 
 namespace PoorMansFeed;
@@ -84,6 +85,18 @@ internal sealed class AvaloniaUiServices(Window owner, TimeProvider? time = null
         return await dialog.ShowDialog<string?>(owner);
     }
 
+    public async Task<string?> PromptForBlobUploadLinkAsync()
+    {
+        var dialog = new TokenDialog(SecretPrompt.ForBlobUploadLink());
+        return await dialog.ShowDialog<string?>(owner);
+    }
+
+    public async Task<string?> PromptForBlobReadLinkAsync(string savedReadLink, Func<BlobReadLink, bool>? isUploadLink)
+    {
+        var dialog = new ReadLinkDialog(savedReadLink, isUploadLink, _time);
+        return await dialog.ShowDialog<string?>(owner);
+    }
+
     public async Task<string?> ChooseFolderAsync(string? startFolder)
     {
         // Start the picker in the folder given, when that folder still exists
@@ -140,11 +153,11 @@ internal sealed class AvaloniaUiServices(Window owner, TimeProvider? time = null
         }
     }
 
-    public void ShowSettingsPage()
+    public void ShowSettingsPage(SettingsTab? tab = null)
     {
         if (owner is MainWindow main)
         {
-            main.ShowSettingsPage();
+            main.ShowSettingsPage(tab);
         }
     }
 

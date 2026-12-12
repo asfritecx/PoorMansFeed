@@ -90,10 +90,11 @@ public static partial class AppText
         "Don't edit the lists by hand: one line ModSecurity can't read can fail the whole list, and by default a "
             + "server won't start with a list that fails.",
         "A link must start with https://: ModSecurity v2 refuses http://, and v3 reads it as a file path.",
+        ModSecurityLocationWarning,
         ModSecurityRulesNoteIds,
         ModSecurityStartFreshRuleIds,
-        "Unticking a feed type in Settings leaves its files as they were, and they stop updating: Write feed and "
-            + "Export no longer write or delete them.",
+        "Unticking a feed type " + OnFeedsTab + " leaves its files as they were, and they stop updating: Write feed "
+            + "and Export no longer write or delete them.",
         "Retire feed, on " + AbuseIpDbTitle + ", empties the AbuseIPDB files in both the fortigate and modsecurity "
             + "folders, whatever is ticked. To retire the AbuseIPDB list of a type you unticked, press Retire feed and "
             + "then Write feed, which fills the ticked type's files again.",

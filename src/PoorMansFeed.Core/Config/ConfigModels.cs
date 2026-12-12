@@ -1,4 +1,5 @@
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.ModSecurity;
 
@@ -44,4 +45,5 @@ internal enum ConfigOpenState
 /// <summary>The values config.db holds, as last committed. The accounting section holds both <see cref="Accounting"/>
 /// and <see cref="IpInfoDownloads"/>, so every save of it writes both.</summary>
 internal sealed record ConfigSnapshot(UserSettings Settings, ExceptionList Exceptions, AbuseAccounting Accounting,
-                                      IpInfoDownloads IpInfoDownloads, ModSecurityRuleIds RuleIds, SavedFeedList SavedFeeds);
+                                      IpInfoDownloads IpInfoDownloads, ModSecurityRuleIds RuleIds, SavedFeedList SavedFeeds,
+                                      BlobUploadRecord BlobUploads);

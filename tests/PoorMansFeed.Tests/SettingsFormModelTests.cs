@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Time.Testing;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.ModSecurity;
 
 namespace PoorMansFeed.Tests;
@@ -788,6 +789,63 @@ public sealed class SettingsFormModelTests
         Assert.Equal("", model.ValidationText);
     }
 
+    // Each problem with the tab that holds its box, in the order the form checks them
+    public static TheoryData<string, string, SettingsTab> ProblemsAndTheirTabs() => new()
+    {
+        { "prefix blank", AppText.EnterBothPrefixes, SettingsTab.General },
+        { "no family", AppText.ChooseAddressFamily, SettingsTab.Feeds },
+        { "keep days blank", AppText.EnterKeepDays, SettingsTab.Feeds },
+        { "hours blank", AppText.EnterRefreshAllHours, SettingsTab.Publishing },
+        { "rule id blank", AppText.EnterFirstRuleId, SettingsTab.Feeds },
+        { "location refused", AppText.FixModSecurityLocation, SettingsTab.Feeds },
+        { "prefix fraction", AppText.WholeNumberRequired, SettingsTab.General },
+        { "keep days fraction", AppText.WholeNumberRequired, SettingsTab.Feeds },
+        { "hours fraction", AppText.WholeNumberRequired, SettingsTab.Publishing },
+        { "rule id fraction", AppText.WholeNumberRequired, SettingsTab.Feeds },
+        { "none", "", SettingsTab.General },
+    };
+
+    [Theory]
+    [MemberData(nameof(ProblemsAndTheirTabs))]
+    public void TheProblemTabIsTheTabOfTheBoxTheValidationTextNames(string problem, string text, SettingsTab tab)
+    {
+        var model = new SettingsFormModel(new UserSettings
+        {
+            LargeRangeCheckEnabled = true, FortigateEnabled = true, RefreshAllOnTimer = true, WriteModSecurityLists = true,
+        }, DefaultFolder);
+        switch (problem)
+        {
+            case "prefix blank": model.IPv4MinPrefix = null; break;
+            case "no family": model.FortigateIncludeIPv4 = false; model.FortigateIncludeIPv6 = false; break;
+            case "keep days blank": model.AbuseIpDbKeepDays = null; break;
+            case "hours blank": model.RefreshAllEveryHours = null; break;
+            case "rule id blank": model.ModSecurityFirstRuleId = null; break;
+            case "location refused": model.ModSecurityLocation = "http://example.com/lists"; break;
+            case "prefix fraction": model.IPv4MinPrefix = 16.5m; break;
+            case "keep days fraction": model.AbuseIpDbKeepDays = 30.5m; break;
+            case "hours fraction": model.RefreshAllEveryHours = 2.5m; break;
+            case "rule id fraction": model.ModSecurityFirstRuleId = 10_000.5m; break;
+        }
+
+        Assert.Equal(text, model.ValidationText);
+        Assert.Equal(tab, model.ProblemTab);
+    }
+
+    [Fact]
+    public void TheProblemTabFollowsTheFirstProblemAsItChanges()
+    {
+        var model = new SettingsFormModel(new UserSettings { RefreshAllOnTimer = true, WriteModSecurityLists = true }, DefaultFolder);
+        var raised = new List<string?>();
+        model.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        model.RefreshAllEveryHours = 2.5m;
+        model.ModSecurityFirstRuleId = 10_000.5m;
+        Assert.Equal((AppText.WholeNumberRequired, SettingsTab.Publishing), (model.ValidationText, model.ProblemTab));
+        Assert.Contains(nameof(SettingsFormModel.ProblemTab), raised);
+
+        model.RefreshAllEveryHours = 3;
+        Assert.Equal((AppText.WholeNumberRequired, SettingsTab.Feeds), (model.ValidationText, model.ProblemTab));
+    }
+
     [Theory]
     [InlineData("http://example.com/lists", ModSecurityRuleFailure.NotHttps)]
     [InlineData("/etc/modsecurity/../lists", ModSecurityRuleFailure.LocationInvalid)]
@@ -1170,5 +1228,42 @@ public sealed class SettingsFormModelTests
 
         Assert.Equal(AppText.ModSecuritySasExpiry(expiry, true, NoteNow), model.LocationNote.Text);
         Assert.False(model.LocationNote.IsError);
+    }
+
+    // ----- the Blob Storage read link, which the page saves on its own -----
+
+    private const string ReadContainer = "https://pmfacct.blob.core.windows.net/feeds";
+
+    private static string ReadLink(string expiry) =>
+        ReadContainer + "?sv=2026-04-06&sr=c&sp=r&se=" + expiry + "&sig=abc%2Fdef%3D";
+
+    private static FakeTimeProvider ReadLinkClock() => new(new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero));
+
+    [Fact]
+    public void TheSavedReadLinkComesFromTheBasisNeverFromTheLoadedSettings()
+    {
+        string loaded = ReadLink("2027-06-01T00:00:00Z");
+        string savedSince = ReadLink("2027-07-01T00:00:00Z");
+        var model = new SettingsFormModel(new UserSettings { BlobReadLink = loaded }, DefaultFolder, ReadLinkClock());
+        model.AbuseIpDbKeepDays = 60;
+
+        UserSettings result = model.ToSettings(new UserSettings { BlobReadLink = savedSince, AbuseIpDbKeepDays = 30 });
+
+        Assert.Equal(savedSince, result.BlobReadLink);
+        Assert.Equal(60, result.AbuseIpDbKeepDays);
+        Assert.Equal("", model.ToSettings(new UserSettings()).BlobReadLink);
+    }
+
+    [Fact]
+    public void AReadLinkThisBuildRefusesNeitherBlocksTheFormNorCountsAsAChange()
+    {
+        var model = new SettingsFormModel(new UserSettings { BlobReadLink = " " + ReadContainer + " " }, DefaultFolder,
+            ReadLinkClock());
+        Assert.True(model.IsValid);
+        Assert.False(model.HasChanges);
+
+        model.Load(new UserSettings { BlobReadLink = ReadLink("2027-06-01T00:00:00Z") });
+        Assert.True(model.IsValid);
+        Assert.False(model.HasChanges);
     }
 }

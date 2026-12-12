@@ -46,6 +46,21 @@ internal static class SecretStores
         return new UnavailableSecretStore();
     }
 
+    /// <summary>
+    /// The Blob Storage upload link's store, on <see cref="AppPaths.BlobUploadLinkPath"/> and its own Keychain account.
+    /// It fixes the path: on Windows only the file tells the secrets apart, so any other could replace another secret.
+    /// </summary>
+    public static ISecretStore BlobUploadLinkForCurrentUser(AppPaths paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        string path = paths.BlobUploadLinkPath;
+        if (OperatingSystem.IsWindows())
+            return new DpapiSecretStore(path);
+        if (OperatingSystem.IsMacOS())
+            return new KeychainSecretStore(path, KeychainSecretStore.ServiceName, KeychainSecretStore.BlobUploadLinkAccountName);
+        return new UnavailableSecretStore();
+    }
+
     internal sealed class UnavailableSecretStore : ISecretStore
     {
         public bool Exists => false;

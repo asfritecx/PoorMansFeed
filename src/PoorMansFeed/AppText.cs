@@ -75,7 +75,7 @@ public static partial class AppText
     public const string UpdateAvailableIPv6Detail = "Update the dataset to add IPv6 networks.";
     public const string IPv4Only = "IPv4 only";
     public const string AlreadyCurrentDetail = "No newer dataset is available.";
-    public const string NoTokenCheck = "No API token could be read. For updates, choose Reset token in Settings.";
+    public const string NoTokenCheck = "No API token could be read. For updates, choose Reset token " + OnKeysTab + ".";
     public const string NoTokenFirstRun = "An API token is needed to download the dataset. Choose " + UpdateDatasetEllipsis + " to enter one.";
     public const string NoDatasetFacts = "No dataset has been downloaded yet";
 
@@ -97,7 +97,7 @@ public static partial class AppText
     public const string NoDatasetDownloaded = "No dataset has been downloaded yet.";
 
     // Failure details, for a check or an update
-    public const string TokenRejected = "The API token wasn't accepted. Choose Reset token in Settings.";
+    public const string TokenRejected = "The API token wasn't accepted. Choose Reset token " + OnKeysTab + ".";
     public const string CheckOffline = "The update check couldn't be completed. Check the network connection, then choose " + CheckForUpdates + " again.";
     public const string UpdateOffline = "The dataset couldn't be downloaded. Check the network connection, then try again.";
     public const string ChecksumMismatch = "The download couldn't be verified, so it was discarded. Please try again.";
@@ -193,7 +193,7 @@ public static partial class AppText
     public const string StartWithoutOldExceptionsTitle = "Start without the old exceptions?";
     public const string StartWithoutOldExceptionsButton = "Start without exceptions";
     public const string StartWithoutOldExceptionsBody = "exceptions.json is kept as " + AppPaths.UnreadableExceptionsFileName +
-        " in the app data folder, in place of any older copy. " + AppInfo.Name + " starts with no exceptions, so no network is cut out of the feeds until you enter them again in Settings. Your other settings are moved as usual.";
+        " in the app data folder, in place of any older copy. " + AppInfo.Name + " starts with no exceptions, so no network is cut out of the feeds until you enter them again " + OnExceptionsTab + ". Your other settings are moved as usual.";
     public const string StartingFresh = "Starting fresh" + Ellipsis;
     public const string StartingWithoutOldExceptions = "Starting without the old exceptions" + Ellipsis;
     public const string StartFreshFailed = "The settings file couldn't be replaced. Please try again or contact the Infra Team.";
@@ -205,7 +205,7 @@ public static partial class AppText
     public const string ResultsInitial = "Results appear here after a search.";
     public const string ResultsNoDataset = "Download the dataset to start searching.";
     public const string ResultsInvalid = "Enter an ASN such as AS15169, or an IPv4 or IPv6 address.";
-    public const string ResultsIPv6Disabled = "IPv6 is turned off in Settings.";
+    public const string ResultsIPv6Disabled = "IPv6 is turned off " + OnGeneralTab + ".";
     public const string SearchFailed = "The search couldn't be completed. Please try again or contact the Infra Team.";
     public const string SearchCantStart = "The search couldn't be started now. Please try again.";
     public const string ExportTooltip = "Export every result to the export folder";
@@ -222,7 +222,7 @@ public static partial class AppText
     public const string ExportIpNote = "Export is available for ASN searches.";
     public const string NothingExported = "Nothing was exported" + Dash + AllNetworksLeftOut;
     public const string AllNetworksLeftOut = "every network is a large range that was left out";
-    public const string ExportFolderUnavailable = "The export folder couldn't be used. Choose another folder in Settings.";
+    public const string ExportFolderUnavailable = "The export folder couldn't be used. Choose another folder " + OnGeneralTab + ".";
     public const string ExportWriteFailed = "The export couldn't be written. Please try again or contact the Infra Team.";
 
     /// <summary>
@@ -258,7 +258,8 @@ public static partial class AppText
     public const string NetworkCopyFailed = "The network couldn't be copied.";
     public const string AsNumberCopyFailed = "The AS number couldn't be copied.";
     public const string AddressCopyFailed = "The address couldn't be copied.";
-    public const string ExceptionsUnreadable = "The exceptions list couldn't be read, so no feed was written. Open Settings to fix it.";
+    public const string ExceptionsUnreadable =
+        "The exceptions list couldn't be read, so no feed was written. Open the " + SettingsTabExceptions + " tab of Settings to fix it.";
 
     // Check AbuseIPDB on IPInfo Lookup
     public const string CheckAbuse = "Check AbuseIPDB";
@@ -277,7 +278,7 @@ public static partial class AppText
 
     // Settings page: exceptions
     public const string ExceptionsTitle = "Exceptions";
-    public const string ExceptionsMessage = "Networks listed here are cut out of every feed before it's written, so no feed blocks them. The ASN report still lists every network.";
+    public const string ExceptionsMessage = "Cut out of every feed before it's written; the ASN report still lists every network";
     public const string ExceptionNetworkName = "Network or address";
     public const string ExceptionNetworkPlaceholder = "Network or address";
     public const string ExceptionNoteName = "Note";
@@ -317,11 +318,7 @@ public static partial class AppText
     public const string ResetTokenButton = "Reset token";
 
     // Settings page: the heading, the sections and their buttons
-    public const string OptionsHeader = "Options";
-    public const string KeysHeader = "API keys";
     public const string KeysCaption = "Kept in this computer's key store for your account, never in the app's files";
-    public const string SaveSettings = "Save settings";
-    public const string SaveExceptions = "Save exceptions";
     public const string Revert = "Revert";
     public const string SetAbuseKey = "Set key";
     public const string RemoveAbuseKey = "Remove key";
@@ -335,7 +332,19 @@ public static partial class AppText
     public const string SettingsNotSavedMark = "Not saved";
     public const string SettingsSaved = "Settings saved";
     // A save that moves the export folder: feeds go only to the new folder, so the earlier folder's copies are left as they were
-    public const string SettingsSavedFolderChanged = SettingsSaved + Dash + "feeds already written to the earlier export folder stay there and aren't updated";
+    public const string SettingsSavedFolderChanged = SettingsSaved + Dash + EarlierFolderStays;
+    private const string EarlierFolderStays = "feeds" + EarlierFolderStaysTail;
+    private const string EarlierFolderStaysTail = " already written to the earlier export folder stay there and aren't updated";
+    // One Save covers the options and the exceptions; when one part fails, the line says which
+    public const string SettingsAndExceptionsSaveFailed =
+        "The settings and exceptions couldn't be saved. Please try again or contact the Infra Team.";
+    public const string SettingsSavedExceptionsFailed =
+        SettingsSaved + Dash + "the exceptions couldn't be saved. Please try again or contact the Infra Team.";
+    public const string SettingsSavedFolderChangedExceptionsFailed =
+        SettingsSavedExceptionsFailed + " Feeds" + EarlierFolderStaysTail + ".";
+    // Nothing is saved, the options included, so the line says why rather than leaving it to the Exceptions tab
+    public const string SaveStoppedByNetwork =
+        "Nothing was saved: the network typed on the " + SettingsTabExceptions + " tab can't be added.";
     public const string WholeNumberRequired = "Enter whole numbers only.";
     public const string FolderPickerFailed = "The folder picker couldn't be opened. Please try again or contact the Infra Team.";
     public const string TokenSavedStatus = "An IPinfo API token is saved on this computer";
@@ -369,21 +378,18 @@ public static partial class AppText
     public const string ChooseFolderTitle = "Choose the export folder";
     public const string IPv6Header = "IPv6";
     public const string IPv6Enabled = "Include IPv6 networks";
-    public const string IPv6Caption = "When off, IPv6 networks are left out of the dataset, searches and exports. Turning it back on needs a dataset update.";
+    public const string IPv6Caption = "When off, IPv6 is left out of searches and exports; turning it on needs a dataset update";
     public const string LargeRangesHeader = "Large ranges";
     public const string AskLargeRanges = "Ask before exporting large ranges";
     public const string IPv4PrefixLabel = "IPv4 \u2014 ask when the prefix is shorter than";
     public const string IPv6PrefixLabel = "IPv6 \u2014 ask when the prefix is shorter than";
     public const string AbuseIpDbHeader = "AbuseIPDB";
     public const string AbuseIpDbKeepDaysLabel = "Days of listings in the feed";
-    public static string AbuseIpDbKeepDaysCaption =>
-        "An address stays in the AbuseIPDB feed while it was listed within this many days of the last download. Each address is kept in the list for "
-        + Count(AbuseIpDbLimits.MaxKeepDays, "day", "days") + " after it was last listed, so raising the number later brings back addresses it had left out.";
+    public const string AbuseIpDbKeepDaysCaption = "Addresses listed within this many days of the last download stay in the feed";
     public const string RefreshAllHeader = "Refresh all";
     public const string RefreshAllOnTimer = "Refresh all while the app is open";
     public const string RefreshAllEveryHoursLabel = "Hours between refreshes";
-    public const string RefreshAllTimerCaption =
-        "A refresh comes one interval after the application opens, this setting is saved or the last refresh ends. On a Mac, the keychain can ask once for access after a new version; choose Always Allow to stop it.";
+    public const string RefreshAllTimerCaption = "Runs one interval after the app opens, this setting is saved or the last refresh ends";
     public const string ChooseAddressFamily = "Choose at least one address family.";
     public const string EnterBothPrefixes = "Enter both prefix lengths.";
     public const string EnterKeepDays = "Enter the number of days to keep an address.";
@@ -408,11 +414,15 @@ public static partial class AppText
 
     // Help dialog
     public const string HelpTokenHeading = "1. API token";
-    public const string HelpTokenText = "Enter your IPinfo API token when asked. To change it, choose Reset token in Settings.";
+    public const string HelpTokenText = "Enter your IPinfo API token when asked. To change it, choose Reset token " + OnKeysTab + ".";
     public const string HelpDatasetHeading = "2. Dataset";
     public const string HelpSearchHeading = "3. Search";
     public const string HelpExportHeading = "4. Export";
-    public const string HelpExportText = "Export writes every network for the ASN to the export folder. When Settings writes the ticked feed types with each ASN export, it also writes a feed of each type ticked, FortiGate or ModSecurity. Large ranges are left out unless you tick them. Google Cloud Lookup, Azure Lookup and AWS Lookup, in the list on the left, write a feed of the Google Cloud ranges for one region, of the Azure ranges for one service tag, or of the AWS ranges for one service and region. Tick all and Untick all tick or untick every range shown. Networks listed under Exceptions in Settings are cut out of every feed.";
+    public const string HelpExportText = "Export writes every network for the ASN to the export folder. When the ticked feed types are set "
+        + OnFeedsTab + " to be written with each ASN export, it also writes a feed of each type ticked, FortiGate or ModSecurity. "
+        + "A type you untick keeps its files as they were. Retire feed empties a feed's files in both folders, whatever is ticked. "
+        + "Large ranges are left out unless you tick them. Google Cloud Lookup, Azure Lookup and AWS Lookup, in the list on the left, write a feed of the Google Cloud ranges for one region, of the Azure ranges for one service tag, or of the AWS ranges for one service and region. Tick all and Untick all tick or untick every range shown. "
+        + "Networks listed " + OnExceptionsTab + " are cut out of every feed. The ASN report still lists every network.";
 
     public const string HelpAbuseHeading = "5. AbuseIPDB";
 
@@ -488,7 +498,7 @@ public static partial class AppText
     public const string AddGlobalRanges = "Add global ranges";
     public const string CheckRanges = "Check ranges";
     public const string WriteFeed = "Write feed";
-    public const string WriteFeedTooltip = "Write the ticked ranges to a threat feed of each type ticked in Settings";
+    public const string WriteFeedTooltip = "Write the ticked ranges to a threat feed of each type ticked " + OnFeedsTab;
     public const string CloudResultsHeader = "Ranges";
     public const string CloudTickAll = "Tick all";
     public const string CloudTickAllTooltip = "Tick every range in the list";
@@ -610,8 +620,8 @@ public static partial class AppText
     public static string ExportWholeRangesLeftOut(int count) =>
         Dash + Count(count, "network", "networks") + " covering every address left out of the feeds";
 
-    public const string ExportNoFeedType = Dash + "no feed was written, because no feed type is ticked in Settings";
-    public const string NothingWrittenNoFeedType = "Nothing was written" + Dash + "no feed type is ticked in Settings";
+    public const string ExportNoFeedType = Dash + "no feed was written, because no feed type is ticked " + OnFeedsTab;
+    public const string NothingWrittenNoFeedType = "Nothing was written" + Dash + "no feed type is ticked " + OnFeedsTab;
 
     public static string Copied(int count) => "Copied " + Count(count, "result", "results");
 
@@ -679,6 +689,13 @@ public static partial class AppText
     public static string ExceptionsCount(int count) => Count(count, "exception", "exceptions");
 
     public static string ExceptionsSaved(int count) => "Saved " + Count(count, "exception", "exceptions");
+
+    public static string SettingsAndExceptionsSaved(int count) => "Settings and " + Count(count, "exception", "exceptions") + " saved";
+
+    public static string SettingsAndExceptionsSavedFolderChanged(int count) => SettingsAndExceptionsSaved(count) + Dash + EarlierFolderStays;
+
+    public static string ExceptionsSavedSettingsFailed(int count) =>
+        ExceptionsSaved(count) + Dash + "the settings couldn't be saved. Please try again or contact the Infra Team.";
 
     public static string CheckAbuseTooltip =>
         "Send the address to AbuseIPDB for its score over the last " + Count(AbuseIpDbLimits.CheckMaxAgeInDays, "day", "days");
@@ -800,8 +817,8 @@ public static partial class AppText
     {
         string limits = $"(IPv4 /{ipv4MinPrefix}, IPv6 /{ipv6MinPrefix})";
         return count == 1
-            ? $"1 network is larger than the limits in Settings {limits}. It's left out of the feed unless you tick it."
-            : $"{Number(count)} networks are larger than the limits in Settings {limits}. They're left out of the feed unless you tick them.";
+            ? $"1 network is larger than the limits {OnGeneralTab} {limits}. It's left out of the feed unless you tick it."
+            : $"{Number(count)} networks are larger than the limits {OnGeneralTab} {limits}. They're left out of the feed unless you tick them.";
     }
 
     public static string LargeRangesTitle(string asn) => "Export " + asn + "?";
@@ -810,8 +827,8 @@ public static partial class AppText
     {
         string limits = $"(IPv4 /{ipv4MinPrefix}, IPv6 /{ipv6MinPrefix})";
         return count == 1
-            ? $"1 network is larger than the limits in Settings {limits}. It's left out of the export unless you tick it."
-            : $"{Number(count)} networks are larger than the limits in Settings {limits}. They're left out of the export unless you tick them.";
+            ? $"1 network is larger than the limits {OnGeneralTab} {limits}. It's left out of the export unless you tick it."
+            : $"{Number(count)} networks are larger than the limits {OnGeneralTab} {limits}. They're left out of the export unless you tick them.";
     }
 
     public static string LargeRangesTicked(int ticked, int total) => $"{Number(ticked)} of {Number(total)} ticked";
@@ -823,7 +840,8 @@ public static partial class AppText
         count.IsOne ? "1 /64 subnet" : count.ToString("N0", CultureInfo.InvariantCulture) + " /64 subnets";
 
     public static string HelpDatasetText() =>
-        $"{AppInfo.Name} checks for a newer dataset each time it opens. The dataset status at the top of the window shows the answer; choose it to check again or to download the dataset. Closing the update window keeps the download running. IPinfo allows {IpInfoLimits.DownloadsPerDay} downloads a day.";
+        $"{AppInfo.Name} checks for a newer dataset each time it opens. The dataset status at the top of the window shows the answer; choose it to check again or to download the dataset. Closing the update window keeps the download running. IPinfo allows {IpInfoLimits.DownloadsPerDay} downloads a day. "
+        + "When IPv6 is off " + OnGeneralTab + ", IPv6 networks are left out of the dataset, searches and exports; turning it back on needs a dataset update.";
 
     /// <summary>The pill while an update reads or imports, as "Updating 42%".</summary>
     public static string UpdatingPercent(int percent) => UpdatingWord + UpdatingPercentSuffix(percent);
@@ -841,8 +859,9 @@ public static partial class AppText
         + $"{AbuseIpDbLimits.FreeBlacklistDownloadsPerDay} downloads a day. "
         + "New addresses lists the addresses the last download added. Right-click an offending network to open its ASN "
         + "on ipinfo.io, or a new address to open it on ipinfo.io or AbuseIPDB's website. Write feed writes a threat feed of the "
-        + "addresses listed in the days before the last download, as many days as Settings sets, leaving out the networks "
-        + "under Exceptions. "
+        + "addresses listed in the days before the last download, as many days as set " + OnFeedsTab + ", leaving out the networks "
+        + "listed " + OnExceptionsTab + ". Each address is kept in the list for " + Count(AbuseIpDbLimits.MaxKeepDays, "day", "days")
+        + " after it was last listed, so raising the days later brings back addresses the feed had left out. "
         + "With IPv6 off, the download asks for IPv4 addresses only, and an existing IPv6 feed file is emptied. Retire feed rewrites the feed files with no addresses until the next Write feed, so a "
         + "FortiGate or ModSecurity server that reads them blocks none. " + FortiOsPool;
 
@@ -852,8 +871,8 @@ public static partial class AppText
         + "and two full rolling files hold " + Number(2L * AbuseIpDbLimits.MaxFeedEntries) + " addresses.";
 
     public static string WriteAbuseFeedTooltip(bool ipv6Enabled) =>
-        "Write a threat feed of the addresses listed in the days before the last download, as many days as "
-        + "Settings sets."
+        "Write a threat feed of the addresses listed in the days before the last download, as many days as set "
+        + OnFeedsTab + "."
         + (ipv6Enabled ? "" : " With IPv6 off, an existing IPv6 feed file is emptied.") + " " + FortiOsPool;
 
     /// <summary>The offending networks row button's tooltip and automation name.</summary>

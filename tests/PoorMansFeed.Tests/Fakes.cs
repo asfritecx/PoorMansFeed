@@ -2,6 +2,7 @@ using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
 using PoorMansFeed.Core.Aws;
 using PoorMansFeed.Core.Azure;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudFeeds;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.ModSecurity;
@@ -423,12 +424,37 @@ internal sealed class FakeUi : IUiServices
     public TaskCompletionSource? ConfigureFeedsGate { get; set; }
     public int ConfigureFeedsAsks { get; private set; }
     public int SettingsPageShows { get; private set; }
+    /// <summary>The tab the last ShowSettingsPage asked for; null keeps the selected tab.</summary>
+    public SettingsTab? LastSettingsTab { get; private set; }
 
     /// <summary>Runs while a dialog is "open", before it answers.</summary>
     public Action? OnDialogOpen { get; set; }
 
     /// <summary>When set, the AbuseIPDB key dialog fails to open after the prompt is recorded.</summary>
     public bool FailAbuseKeyPrompt { get; set; }
+
+    /// <summary>
+    /// The links the upload link dialog returns, one per prompt; once empty, every prompt is cancelled.
+    /// </summary>
+    public Queue<string?> BlobLinkAnswers { get; } = new();
+
+    /// <summary>When set, the upload link dialog fails to open after the prompt is counted.</summary>
+    public bool FailBlobLinkPrompt { get; set; }
+
+    public int BlobLinkPrompts { get; private set; }
+
+    /// <summary>
+    /// The texts the read link dialog returns, one per prompt; once empty, every prompt is cancelled.
+    /// </summary>
+    public Queue<string?> ReadLinkAnswers { get; } = new();
+
+    /// <summary>When set, the read link dialog fails to open after the prompt is counted.</summary>
+    public bool FailReadLinkPrompt { get; set; }
+
+    public int ReadLinkPrompts { get; private set; }
+
+    /// <summary>The saved link and the upload link check each read link prompt was given, in order.</summary>
+    public List<(string SavedReadLink, Func<BlobReadLink, bool>? IsUploadLink)> ReadLinkPromptArguments { get; } = [];
 
     /// <summary>The folder the folder picker returns; null = cancelled.</summary>
     public string? FolderToReturn { get; set; }
@@ -548,6 +574,31 @@ internal sealed class FakeUi : IUiServices
         return Task.FromResult(AbuseKeyAnswers.TryDequeue(out string? key) ? key : null);
     }
 
+    public Task<string?> PromptForBlobUploadLinkAsync()
+    {
+        BlobLinkPrompts++;
+        if (FailBlobLinkPrompt)
+        {
+            throw new InvalidOperationException("dialog failed");
+        }
+
+        OnDialogOpen?.Invoke();
+        return Task.FromResult(BlobLinkAnswers.TryDequeue(out string? link) ? link : null);
+    }
+
+    public Task<string?> PromptForBlobReadLinkAsync(string savedReadLink, Func<BlobReadLink, bool>? isUploadLink)
+    {
+        ReadLinkPrompts++;
+        ReadLinkPromptArguments.Add((savedReadLink, isUploadLink));
+        if (FailReadLinkPrompt)
+        {
+            throw new InvalidOperationException("dialog failed");
+        }
+
+        OnDialogOpen?.Invoke();
+        return Task.FromResult(ReadLinkAnswers.TryDequeue(out string? link) ? link : null);
+    }
+
     public Task<string?> ChooseFolderAsync(string? startFolder)
     {
         FolderPrompts.Add(startFolder);
@@ -602,7 +653,11 @@ internal sealed class FakeUi : IUiServices
         return ConfigureFeedsAnswer;
     }
 
-    public void ShowSettingsPage() => SettingsPageShows++;
+    public void ShowSettingsPage(SettingsTab? tab = null)
+    {
+        SettingsPageShows++;
+        LastSettingsTab = tab;
+    }
 
     /// <summary>How many times the dataset update window was asked to show.</summary>
     public int DatasetUpdateShows { get; private set; }
@@ -1197,5 +1252,224 @@ internal sealed class FakeRefreshSchedule : IRefreshSchedule
         NextDueUtc = nextDueUtc;
         IsWaiting = isWaiting;
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+}
+
+/// <summary>
+/// A scripted publisher. UploadGate holds the NEXT saved-feeds pass, busy, until it completes; StopAsync ends that wait
+/// with Stopped for every feed passed, and a cancel of the caller's token ends it with OperationCanceledException.
+/// </summary>
+internal sealed class FakeBlobPublisher : IBlobPublisher
+{
+    private TaskCompletionSource? _stop;
+
+    public bool HasUploadLink { get; set; } = true;
+    public bool IsBusy { get; set; }
+    public string? CurrentContainer { get; set; }
+    public BlobContainerStatus? CurrentStatus { get; set; }
+    public bool HasQueueElsewhere { get; set; }
+
+    public int UploadSavedFeedsCalls { get; private set; }
+    public IReadOnlyList<SavedFeed>? LastFeeds { get; private set; }
+    public CancellationToken LastToken { get; private set; }
+    /// <summary>Null answers an empty map.</summary>
+    public IReadOnlyDictionary<string, BlobUploadOutcome>? UploadsResult { get; set; }
+    public TaskCompletionSource? UploadGate { get; set; }
+    public Exception? ThrowOnUpload { get; set; }
+    /// <summary>Runs as a pass starts, after it is counted and marked busy.</summary>
+    public Action? OnUpload { get; set; }
+    public int StopCalls { get; private set; }
+
+    public BlobLinkSaveResult SaveResult { get; set; } = new(BlobLinkSave.Saved, BlobLinkProblem.None, null, false);
+    public BlobLinkRemove RemoveResult { get; set; } = BlobLinkRemove.Removed;
+    public BlobTestResult TestResult { get; set; } =
+        new(BlobTestState.Private, BlobUploadFailure.None, null, false, false, false, BlobLinkProblem.None);
+    public BlobUploadOutcome FilesResult { get; set; } = BlobUploadOutcome.NotSet;
+    public bool Uploaded { get; set; }
+    public bool SameAsUploadLink { get; set; }
+
+    /// <summary>The close's holds now out.</summary>
+    public int Holds { get; private set; }
+
+    private static readonly BlobUploadOutcome Stopped =
+        new(true, 0, 0, BlobUploadFailure.Stopped, null, false, null, false, BlobLinkProblem.None);
+
+    private static Dictionary<string, BlobUploadOutcome> StoppedMap(IReadOnlyList<SavedFeed> feeds) =>
+        feeds.ToDictionary(feed => feed.Key, _ => Stopped, StringComparer.OrdinalIgnoreCase);
+
+    public async Task<IReadOnlyDictionary<string, BlobUploadOutcome>> UploadSavedFeedsAsync(IReadOnlyList<SavedFeed> feeds,
+                                                                                            CancellationToken ct)
+    {
+        if (!HasUploadLink || feeds.Count == 0)
+            return new Dictionary<string, BlobUploadOutcome>(StringComparer.OrdinalIgnoreCase);
+        if (Holds > 0)
+            return StoppedMap(feeds);
+        UploadSavedFeedsCalls++;
+        LastFeeds = feeds.ToList();
+        LastToken = ct;
+        var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _stop = stop;
+        IsBusy = true;
+        try
+        {
+            OnUpload?.Invoke();
+            if (ThrowOnUpload is { } failure)
+                throw failure;
+            TaskCompletionSource? gate = UploadGate;
+            UploadGate = null;
+            if (gate is not null)
+                await Task.WhenAny(gate.Task, stop.Task).WaitAsync(ct);
+            // The caller's cancel wins over a stop, as the real publisher lets only that escape
+            ct.ThrowIfCancellationRequested();
+            if (stop.Task.IsCompleted)
+                return StoppedMap(feeds);
+            return UploadsResult ?? new Dictionary<string, BlobUploadOutcome>(StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (ReferenceEquals(_stop, stop))
+            {
+                _stop = null;
+                IsBusy = false;
+            }
+        }
+    }
+
+    /// <summary>When set, the next StopAsync returns only once it completes, after ending the pass's wait.</summary>
+    public TaskCompletionSource? StopGate { get; set; }
+    public Exception? StopFailure { get; set; }
+
+    // Busy ends with the pass, not the stop, as the real publisher's lock is released only when the pass ends
+    public Task StopAsync()
+    {
+        StopCalls++;
+        _stop?.TrySetResult();
+        if (StopFailure is { } failure)
+            return Task.FromException(failure);
+        TaskCompletionSource? gate = StopGate;
+        StopGate = null;
+        return gate?.Task ?? Task.CompletedTask;
+    }
+
+    public IDisposable HoldForClose()
+    {
+        Holds++;
+        return new CloseHold(this);
+    }
+
+    private sealed class CloseHold(FakeBlobPublisher owner) : IDisposable
+    {
+        private bool _released;
+
+        public void Dispose()
+        {
+            if (_released)
+                return;
+            _released = true;
+            owner.Holds--;
+        }
+    }
+
+    public int SaveCalls { get; private set; }
+    public int RemoveCalls { get; private set; }
+    public int TestCalls { get; private set; }
+    public CancellationToken LastTestToken { get; private set; }
+    public Exception? ThrowOnSave { get; set; }
+    public Exception? ThrowOnTest { get; set; }
+    /// <summary>When set, the next Test waits for it, honouring its token.</summary>
+    public TaskCompletionSource? TestGate { get; set; }
+
+    // A save or a removal changes HasUploadLink as the real publisher's link file does; the text is never kept
+    public Task<BlobLinkSaveResult> SaveUploadLinkAsync(string text)
+    {
+        SaveCalls++;
+        if (ThrowOnSave is { } failure)
+            throw failure;
+        BlobLinkSaveResult result = Holds > 0 ? new BlobLinkSaveResult(BlobLinkSave.Busy, BlobLinkProblem.None, null, false) : SaveResult;
+        if (result.Outcome == BlobLinkSave.Saved)
+            HasUploadLink = true;
+        return Task.FromResult(result);
+    }
+
+    public Task<BlobLinkRemove> RemoveUploadLinkAsync()
+    {
+        RemoveCalls++;
+        BlobLinkRemove result = Holds > 0 ? BlobLinkRemove.Busy : RemoveResult;
+        if (result == BlobLinkRemove.Removed)
+            HasUploadLink = false;
+        return Task.FromResult(result);
+    }
+
+    public async Task<BlobTestResult> TestAsync(CancellationToken ct)
+    {
+        TestCalls++;
+        LastTestToken = ct;
+        if (ThrowOnTest is { } failure)
+            throw failure;
+        TaskCompletionSource? gate = TestGate;
+        TestGate = null;
+        if (gate is not null)
+            await gate.Task.WaitAsync(ct);
+        return Holds > 0
+            ? new BlobTestResult(BlobTestState.Failed, BlobUploadFailure.Stopped, null, false, false, false, BlobLinkProblem.None)
+            : TestResult;
+    }
+    public int UploadFilesCalls { get; private set; }
+    public IReadOnlyList<FeedUploadFile>? LastFiles { get; private set; }
+    public BlobUploadOutcome UploadFilesResult { get => FilesResult; set => FilesResult = value; }
+    /// <summary>Holds the next files call once, honouring its token; a stop ends the wait as Stopped.</summary>
+    public TaskCompletionSource? UploadFilesGate { get; set; }
+    public Exception? ThrowOnUploadFiles { get; set; }
+
+    public async Task<BlobUploadOutcome> UploadFilesAsync(IReadOnlyList<FeedUploadFile> files, CancellationToken ct)
+    {
+        if (!HasUploadLink || files.Count == 0)
+            return BlobUploadOutcome.NotSet;
+        if (Holds > 0)
+            return Stopped;
+        UploadFilesCalls++;
+        LastFiles = files.ToList();
+        LastToken = ct;
+        var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _stop = stop;
+        IsBusy = true;
+        try
+        {
+            if (ThrowOnUploadFiles is { } failure)
+                throw failure;
+            TaskCompletionSource? gate = UploadFilesGate;
+            UploadFilesGate = null;
+            if (gate is not null)
+                await Task.WhenAny(gate.Task, stop.Task).WaitAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            return stop.Task.IsCompleted ? Stopped : FilesResult;
+        }
+        finally
+        {
+            if (ReferenceEquals(_stop, stop))
+            {
+                _stop = null;
+                IsBusy = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// When set, the uploads the record holds by container and key; otherwise <see cref="Uploaded"/>.
+    /// </summary>
+    public HashSet<(string Container, string Key)>? UploadedKeys { get; set; }
+
+    public bool HasUploaded(string container, string blobKey) =>
+        UploadedKeys is { } keys ? keys.Contains((container, blobKey)) : Uploaded;
+    public bool IsSameAsUploadLink(BlobReadLink readLink) => SameAsUploadLink;
+
+    public BlobReadLinkMatch ReadLinkMatch { get; set; }
+
+    public int CompareCalls { get; private set; }
+
+    public BlobReadLinkMatch CompareWithUploadLink(BlobReadLink readLink)
+    {
+        CompareCalls++;
+        return SameAsUploadLink ? BlobReadLinkMatch.Same : ReadLinkMatch;
     }
 }

@@ -1,5 +1,8 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed.Tests;
 
@@ -35,7 +38,8 @@ public sealed class SecretHandlingTests
     [
         "IpInfoService.ForCurrentUser(", "SecretStores.ForCurrentUser(", "SecretStores.AbuseIpDbKeyForCurrentUser(",
         "SecretStores.ConfigKeyForCurrentUser(", "new KeychainSecretStore(", "new DpapiSecretStore(",
-        "AbuseIpDbService.ForCurrentUser(",
+        "AbuseIpDbService.ForCurrentUser(", "SecretStores.BlobUploadLinkForCurrentUser(",
+        "BlobPublisher.ForCurrentUser(",
     ];
 
     [Fact]
@@ -98,6 +102,7 @@ public sealed class SecretHandlingTests
         Assert.All(appTextFiles, file => Assert.DoesNotMatch(AppTextFileAccess, File.ReadAllText(file)));
 
         Assert.Equal(["AppPaths.cs", "SecretStores.cs"], Naming(@"\bConfigKeyPath\b"));
+        Assert.Equal(["AppPaths.cs", "SecretStores.cs"], Naming(@"\bBlobUploadLinkPath\b"));
     }
 
     // Type names are refused anywhere, so a target-typed new(...) is caught too, and so is any using alias, which
@@ -176,6 +181,9 @@ public sealed class SecretHandlingTests
     [InlineData("SecretStores.AbuseIpDbKeyForCurrentUser(", "AbuseIpDbService.cs")]
     [InlineData("new AbuseIpDbService(", "AbuseIpDbService.cs")]
     [InlineData("new ConfigSeal(", "ConfigStore.cs")]
+    [InlineData("SecretStores.BlobUploadLinkForCurrentUser(", "BlobPublisher.cs")]
+    [InlineData("new BlobPublisher(", "BlobPublisher.cs")]
+    [InlineData("BlobPublisher.ForCurrentUser(", "App.axaml.cs")]
     public void Each_store_library_is_used_in_one_file(string usage, string onlyFile)
     {
         var users = SourceFiles("src")
@@ -259,6 +267,155 @@ public sealed class SecretHandlingTests
 
         Assert.NotEmpty(SourceFiles(folder));
         Assert.Empty(offenders);
+    }
+
+    // BlobClient's one trace of an error code, after it has checked the code's form
+    private const string GuardedCodeTrace =
+        "Trace.TraceWarning($\"The Blob Storage upload failed with HTTP {status} ({code}).\")";
+
+    [Fact]
+    public void No_Blob_Storage_trace_or_throw_names_a_link()
+    {
+        // A link's query is its SAS and almost any local may hold part of it, so a statement may name only these;
+        // literals are fixed text (only their holes are read), and nameof(...) and ex.GetType().Name name no value
+        string[] allowed = ["Trace", "TraceWarning", "TraceError", "TraceInformation", "throw", "new", "status", "int"];
+        string core = Path.Combine("src", "PoorMansFeed.Core");
+
+        // An error code is traced only where BlobClient checks it is a letter then letters or digits, so only that
+        // one statement, as written, may name it
+        bool NamesALink(string file, string statement)
+        {
+            string code = Regex.Replace(statement, "\"(?:[^\"\\\\\r\n]|\\\\.)*\"", literal =>
+                string.Join(' ', Regex.Matches(literal.Value, "\\{[^{}]*\\}").Select(hole => hole.Value)));
+            code = Regex.Replace(code, "nameof\\([^()]*\\)", "");
+            code = Regex.Replace(code, "(?<![A-Za-z0-9_.])ex\\.GetType\\(\\)\\.Name(?![A-Za-z0-9_])", "");
+            return Regex.Matches(code, "[A-Za-z_][A-Za-z0-9_]*")
+                .Select(token => token.Value)
+                .Any(token => !allowed.Contains(token, StringComparer.Ordinal)
+                              && !(token == "code" && file == "BlobClient.cs"
+                                   && statement.TrimEnd(';') == GuardedCodeTrace)
+                              && !(char.IsAsciiLetterUpper(token[0]) && token.EndsWith("Exception", StringComparison.Ordinal)));
+        }
+
+        IEnumerable<string> Offenders(string name, string text) =>
+            Statements(text, "Trace.").Concat(Statements(text, "throw "))
+                .OrderBy(statement => statement.Line)
+                .Where(statement => NamesALink(name, statement.Text))
+                .Select(statement => $"{name}:{statement.Line}");
+
+        // Flagged samples are read as BlobClient.cs's, the file that allows the most
+        Assert.All(new[]
+        {
+            "throw new FormatException(query);",
+            "Trace.TraceWarning(\"The upload failed: \" + uri);",
+            "Trace.TraceWarning($\"The upload of {url} failed.\");",
+            "Trace.TraceWarning(\"Refused: \" + text);",
+            "throw new IOException(ex.Message);",
+            "Trace.TraceWarning(\"bad \" + parameters[0]);",
+            "throw new IOException(link.SasQuery);",
+            "Trace.TraceWarning($\"Bad host {rest}\");",
+            "Trace.TraceWarning($\"bad {value}\");",
+            "throw new FormatException(found[0].WrittenValue);",
+            "Trace.TraceWarning($\"HTTP {(int)response.StatusCode}\");",
+            "Trace.TraceWarning($\"x {ex}\");",
+            "Trace.TraceWarning($\"x {ex.InnerException}\");",
+            "Trace.TraceWarning(\"x\" + ex);",
+            "Trace.TraceWarning($\"x {Name}\");",
+            "Trace.TraceWarning($\"x {ex.GetType().FullName}\");",
+            "Trace.TraceWarning($\"x {innerException}\");",
+            "Trace.TraceWarning($\"x {response.GetType().Name}\");",
+            "Trace.TraceWarning($\"The Blob Storage upload was refused ({code}).\");",
+        }, sample => Assert.True(NamesALink("BlobClient.cs", sample), sample));
+        Assert.True(NamesALink("BlobLinks.cs", "Trace.TraceWarning($\"The upload was refused ({code}).\");"));
+        Assert.All(new[]
+        {
+            ("BlobClient.cs", "Trace.TraceWarning($\"The Blob Storage upload failed with HTTP {status}.\");"),
+            ("BlobClient.cs", GuardedCodeTrace + ";"),
+            ("BlobLinks.cs", "Trace.TraceWarning($\"The Blob Storage upload failed with HTTP {status}.\");"),
+            ("BlobLinks.cs", "Trace.TraceWarning(\"The upload link could not be read.\");"),
+            ("BlobLinks.cs", "Trace.TraceWarning($\"The upload failed: {ex.GetType().Name}.\");"),
+            ("BlobLinks.cs", "Trace.TraceWarning($\"x {ex.GetType().Name}\");"),
+            ("BlobLinks.cs", "throw new IOException(\"The upload failed.\");"),
+            ("BlobContainerLink.cs", "throw new ArgumentException(\"A blob path has an empty or dot segment.\", nameof(blobPath));"),
+        }, sample => Assert.False(NamesALink(sample.Item1, sample.Item2), sample.Item2));
+        Assert.Equal(new[] { "Sample.cs:2", "Sample.cs:3" }, Offenders("Sample.cs",
+            "int a = 1;\nthrow new IOException(link.SasQuery);\nTrace.TraceWarning(\"x\" +\n request.RequestUri);").ToArray());
+
+        string ui = Path.Combine(RepositoryRoot(), "src", "PoorMansFeed");
+        string[] files =
+        [
+            .. SourceFiles(Path.Combine(core, "BlobStorage")), Path.Combine(RepositoryRoot(), core, "SasQuery.cs"),
+            Path.Combine(ui, "BlobLinkPrompt.cs"), Path.Combine(ui, "SettingsPageViewModel.cs"),
+            Path.Combine(ui, "SettingsFormModel.cs"),
+        ];
+        var offenders = files
+            .SelectMany(file => Offenders(Path.GetFileName(file), File.ReadAllText(file)))
+            .ToList();
+
+        Assert.NotEmpty(SourceFiles(Path.Combine(core, "BlobStorage")));
+        Assert.Empty(offenders);
+    }
+
+    [Fact]
+    public void Blob_Storage_links_never_print_their_SAS()
+    {
+        // A record's generated ToString prints every member; the read link setting holds a SAS once it is added
+        Assert.Null(typeof(BlobContainerLink).GetMethod("<Clone>$"));
+        Assert.Null(typeof(BlobUploadLink).GetMethod("<Clone>$"));
+        Assert.Null(typeof(BlobReadLink).GetMethod("<Clone>$"));
+        BlobLinkCheck<BlobUploadLink> check = BlobLinks.CheckUploadLink(
+            "https://acct.blob.core.windows.net/feeds?sv=2026-04-06&sr=c&sp=cw&se=2099-01-01&sig=SENTINEL",
+            DateTimeOffset.UnixEpoch);
+        Assert.NotNull(check.Link);
+        Assert.DoesNotContain("sig", check.Link.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("sig", $"{check}", StringComparison.Ordinal);
+        Assert.DoesNotContain("SENTINEL", new SasQuery.Parameter("sig", "sig", "SENTINEL", "SENTINEL").ToString(),
+            StringComparison.Ordinal);
+
+        PropertyInfo? readLink = typeof(UserSettings).GetProperty("BlobReadLink");
+        if (readLink is null)
+            return;
+
+        var settings = new UserSettings();
+        readLink.SetValue(settings, "https://acct.blob.core.windows.net/feeds?sv=2026-04-06&sig=SENTINEL");
+        Assert.DoesNotContain("SENTINEL", settings.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SecretStores.BlobUploadLinkForCurrentUser(", "src",
+        "src/PoorMansFeed.Core/BlobStorage/BlobPublisher.cs")]
+    [InlineData("new BlobPublisher(", "src", "src/PoorMansFeed.Core/BlobStorage/BlobPublisher.cs")]
+    [InlineData("BlobPublisher.ForCurrentUser(", "src", "src/PoorMansFeed/App.axaml.cs")]
+    [InlineData("new HttpClient(", "src/PoorMansFeed.Core/BlobStorage",
+        "src/PoorMansFeed.Core/BlobStorage/BlobPublisher.cs")]
+    [InlineData(".SendAsync(", "src/PoorMansFeed.Core/BlobStorage",
+        "src/PoorMansFeed.Core/BlobStorage/BlobClient.cs")]
+    [InlineData("\"blob_uploads\"", "src",
+        "src/PoorMansFeed.Core/Config/ConfigStore.cs|src/PoorMansFeed.Core/Config/ConfigSeal.cs")]
+    public void Each_Blob_Storage_name_is_used_only_where_it_belongs(string usage, string folder, string allowed)
+    {
+        // A subset, not an equality, so the rule holds before the file that may use the name is written
+        string root = RepositoryRoot();
+        var users = SourceFiles(folder)
+            .Where(file => File.ReadAllText(file).Contains(usage, StringComparison.Ordinal))
+            .Select(file => Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/'))
+            .ToList();
+
+        Assert.Empty(users.Except(allowed.Split('|')));
+    }
+
+    [Fact]
+    public void The_Blob_Storage_client_follows_no_redirect()
+    {
+        // .NET forwards a request's headers on a redirect, and the upload link's SAS would follow the request elsewhere
+        string? publisher = SourceFiles(Path.Combine("src", "PoorMansFeed.Core", "BlobStorage"))
+            .SingleOrDefault(file => Path.GetFileName(file) == "BlobPublisher.cs");
+        Assert.NotNull(publisher);
+        string text = File.ReadAllText(publisher);
+
+        Assert.Single(text.Split("new HttpClient(").Skip(1));
+        Assert.Contains("new HttpClient(CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan }", text, StringComparison.Ordinal);
+        Assert.False(BlobPublisher.CreateHandler().AllowAutoRedirect);
     }
 
     [Fact]

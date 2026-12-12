@@ -1,4 +1,5 @@
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed;
 
@@ -31,6 +32,15 @@ public interface IUiServices
     /// <summary>Asks for the AbuseIPDB key, with the texts for <paramref name="why"/>. Null = cancelled.</summary>
     Task<string?> PromptForAbuseIpDbKeyAsync(AbuseKeyAsk why);
 
+    /// <summary>Asks for the Blob Storage upload link, in an empty masked box. Null = cancelled.</summary>
+    Task<string?> PromptForBlobUploadLinkAsync();
+
+    /// <summary>
+    /// Asks for the Blob Storage read link, filled with <paramref name="savedReadLink"/>. Returns the trimmed text, empty to
+    /// clear the link; null = cancelled. A changed link the read link rule refuses can't be saved.
+    /// </summary>
+    Task<string?> PromptForBlobReadLinkAsync(string savedReadLink, Func<BlobReadLink, bool>? isUploadLink);
+
     /// <summary>Asks for a folder, starting in startFolder when it exists. Null = cancelled or not a local folder.</summary>
     Task<string?> ChooseFolderAsync(string? startFolder);
 
@@ -54,8 +64,11 @@ public interface IUiServices
     /// </summary>
     void ShowDatasetUpdate();
 
-    /// <summary>Shows the Settings page, as its nav item does; while start-up has stopped it does nothing.</summary>
-    void ShowSettingsPage();
+    /// <summary>
+    /// Shows the Settings page, as its nav item does, on the tab given; with none it keeps the tab already selected.
+    /// While start-up has stopped it does nothing, the tab included.
+    /// </summary>
+    void ShowSettingsPage(SettingsTab? tab = null);
 
     /// <summary>Runs the action later on the UI thread, without waiting; a Core event's listener posts here.</summary>
     void PostToUiThread(Action action);

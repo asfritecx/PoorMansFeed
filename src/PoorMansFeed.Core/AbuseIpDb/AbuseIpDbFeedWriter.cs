@@ -55,7 +55,14 @@ internal sealed class AbuseFeedBody
 /// null when the list doesn't know them.
 /// </summary>
 internal sealed record AbuseFeedHeader(int? KeepDays, DateTimeOffset WrittenAt, DateTimeOffset? LastDownloadAt,
-                                       DateTimeOffset? ListGeneratedAt);
+                                       DateTimeOffset? ListGeneratedAt)
+{
+    /// <summary>
+    /// With null keep days, the file was emptied because its storage container could be read without a link, and its
+    /// header says that in place of the retired line.
+    /// </summary>
+    public bool EmptiedForReadableContainer { get; init; }
+}
 
 /// <summary>
 /// Chooses and writes the AbuseIPDB rolling feed: one file per family and feed type, of bare addresses. Nothing in it
@@ -72,6 +79,50 @@ internal static class AbuseIpDbFeedWriter
         ArgumentNullException.ThrowIfNull(exportFolder);
         return Path.Combine(exportFolder, FeedTypes.FolderName(type), $"{FileStem}_{(ipv6 ? "ipv6" : "ipv4")}.txt");
     }
+
+    /// <summary>The four files' keys under the export folder: FortiGate's IPv4 and IPv6, then ModSecurity's.</summary>
+    internal static IReadOnlyList<string> RollingKeys { get; } =
+        [.. FeedTypes.All.SelectMany(type => new[] { false, true }.Select(ipv6 => RollingKey(type, ipv6)))];
+
+    internal static bool TryReadRollingKey(string key, out FeedType type, out bool ipv6)
+    {
+        foreach (FeedType candidate in FeedTypes.All)
+        {
+            foreach (bool family in new[] { false, true })
+            {
+                if (string.Equals(key, RollingKey(candidate, family), StringComparison.Ordinal))
+                {
+                    type = candidate;
+                    ipv6 = family;
+                    return true;
+                }
+            }
+        }
+
+        type = default;
+        ipv6 = false;
+        return false;
+    }
+
+    /// <summary>
+    /// The header-only file's line in place of the retired line, when a readable container's blob is emptied.
+    /// </summary>
+    internal const string EmptiedLine =
+        "# Emptied: the storage container could be read without a link, so no address is listed here";
+
+    /// <summary>
+    /// What Retire feed writes for the family's file at <paramref name="now"/>, as text, but with
+    /// <see cref="EmptiedLine"/> in place of the retired line: the text a readable container's blob is emptied to.
+    /// </summary>
+    internal static string HeaderOnlyText(FeedType type, bool ipv6, DateTimeOffset now)
+    {
+        var header = new AbuseFeedHeader(null, now, null, null) { EmptiedForReadableContainer = true };
+        return FeedTypes.FirstLine(type) + FeedText.LineEnd
+               + AbuseFeedBody.Of(new AbuseFeedFamily(ipv6, [], 0, 0), header).Text;
+    }
+
+    private static string RollingKey(FeedType type, bool ipv6) =>
+        $"{FeedTypes.FolderName(type)}/{FileStem}_{(ipv6 ? "ipv6" : "ipv4")}.txt";
 
     /// <summary>
     /// Over <paramref name="cap"/>, keeps the most recently listed (<see cref="ByRecency"/>), the same in any input
@@ -197,7 +248,7 @@ internal static class AbuseIpDbFeedWriter
         }
         else
         {
-            text.Append(RetiredFeedWriter.RetiredLine).Append(nl);
+            text.Append(header.EmptiedForReadableContainer ? EmptiedLine : RetiredFeedWriter.RetiredLine).Append(nl);
         }
         text.Append("# Address Family: ").Append(family.IsIpv6 ? "IPv6" : "IPv4").Append(nl);
         text.Append("# Generated: ").Append(Utc(header.WrittenAt)).Append(nl);
@@ -231,7 +282,9 @@ internal static class AbuseIpDbFeedWriter
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>Last seen latest first, then the higher score, then the later last report (none last), then the lower bytes.</summary>
+    /// <summary>
+    /// Last seen latest first, then the higher score, then the later last report (none last), then the lower bytes.
+    /// </summary>
     private static int ByRecency(Candidate a, Candidate b)
     {
         int order = b.Entry.LastSeen.CompareTo(a.Entry.LastSeen);

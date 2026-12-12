@@ -6,6 +6,7 @@ using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
 using PoorMansFeed.Core.Aws;
 using PoorMansFeed.Core.Azure;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudSearch;
 using PoorMansFeed.Core.GoogleCloud;
 using GraphiteUi;
@@ -35,6 +36,9 @@ public partial class App : Application
             IAbuseIpDbService? abuse = paths is null || ipinfo is null
                 ? null
                 : AbuseIpDbService.ForCurrentUser(paths, ipinfo, new CoreOptions(), TimeProvider.System);
+            IBlobPublisher? blob = paths is null || ipinfo is null
+                ? null
+                : BlobPublisher.ForCurrentUser(paths, ipinfo, new CoreOptions(), TimeProvider.System);
             var window = new MainWindow();
             var ui = new AvaloniaUiServices(window);
             string defaultExportFolder = paths?.DefaultExportFolder ?? Path.Combine(service.DataFolder, "exports");
@@ -48,20 +52,26 @@ public partial class App : Application
             AbuseKeyPrompt? abuseKeys = abuse is null ? null : new AbuseKeyPrompt(ui, abuse, gate);
             // A feed's result line says when the Settings page holds edits; the page is built after main, which it takes
             var unsaved = new LateUnsavedSettings();
-            var main = new MainViewModel(service, ui, paths?.DefaultExportFolder, abuse, gate, abuseKeys, unsaved);
-            var settings = new SettingsPageViewModel(service, ui, defaultExportFolder, gate, main.ResetTokenAsync, abuse, abuseKeys, TimeProvider.System);
+            var main = new MainViewModel(service, ui, paths?.DefaultExportFolder, abuse, gate, abuseKeys, unsaved,
+                blob: blob);
+            BlobLinkPrompt? blobLinks = blob is null ? null : new BlobLinkPrompt(ui, blob, gate);
+            var settings = new SettingsPageViewModel(service, ui, defaultExportFolder, gate, main.ResetTokenAsync, abuse, abuseKeys,
+                TimeProvider.System, blob, blobLinks);
             unsaved.Source = settings;
             ISavedFeedsService? savedFeedsService = abuse is null
                 ? null
                 : new SavedFeedsService(service, abuse, TimeProvider.System, defaultExportFolder);
             IFeedRefresher? refresher = abuse is null
                 ? null
-                : new FeedRefresher(service, abuse, googleFeeds, azureFeeds, awsFeeds, TimeProvider.System);
+                : new FeedRefresher(service, abuse, googleFeeds, azureFeeds, awsFeeds, TimeProvider.System, blob);
             var refreshAll = new RefreshAllRunner(refresher, gate, ui);
             main.ListenToRefresh(refreshAll);
-            var google = new GoogleCloudFeedViewModel(googleFeeds, service, ui, gate, paths?.DefaultExportFolder, unsaved);
-            var azure = new AzureFeedViewModel(azureFeeds, service, ui, TimeProvider.System, gate, paths?.DefaultExportFolder, unsaved);
-            var aws = new AwsFeedViewModel(awsFeeds, service, ui, TimeProvider.System, gate, paths?.DefaultExportFolder, unsaved);
+            var google = new GoogleCloudFeedViewModel(googleFeeds, service, ui, gate, paths?.DefaultExportFolder, unsaved,
+                blob: blob);
+            var azure = new AzureFeedViewModel(azureFeeds, service, ui, TimeProvider.System, gate, paths?.DefaultExportFolder, unsaved,
+                blob: blob);
+            var aws = new AwsFeedViewModel(awsFeeds, service, ui, TimeProvider.System, gate, paths?.DefaultExportFolder, unsaved,
+                blob: blob);
             var refreshTimer = new RefreshTimer(refreshAll, () => service.Settings,
                 () => google.HoldsUnwrittenCheck || azure.HoldsUnwrittenCheck || aws.HoldsUnwrittenCheck,
                 ui, TimeProvider.System);
@@ -73,15 +83,17 @@ public partial class App : Application
                 settings,
                 initializeOnOpen: true,
                 abuseIpDb: new AbuseIpDbViewModel(abuse, service, ui, gate, abuseKeys, TimeProvider.System,
-                                                  paths?.DefaultExportFolder, unsaved),
+                                                  paths?.DefaultExportFolder, unsaved, blob: blob),
                 cloudSearch: new CloudAddressSearchViewModel(cloudSearch, ui),
                 savedFeeds: new SavedFeedsViewModel(savedFeedsService, ui, gate, TimeProvider.System, refreshAll,
-                                                    refreshTimer),
+                                                    refreshTimer, blob: blob, settings: () => service.Settings,
+                                                    defaultExportFolder: defaultExportFolder),
                 records: service.Records,
                 ui: ui,
                 gate: gate,
                 refreshAll: refreshAll,
-                refreshTimer: refreshTimer);
+                refreshTimer: refreshTimer,
+                blob: blob);
             desktop.MainWindow = window;
         }
 

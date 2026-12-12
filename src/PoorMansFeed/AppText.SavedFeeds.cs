@@ -327,6 +327,7 @@ public static partial class AppText
             RefreshStep.AbuseIpDb => "Checking the AbuseIPDB blacklist" + Ellipsis,
             RefreshStep.Feeds => "Refreshing saved feeds: " + Number(report.Done) + " of " + Number(report.Total) + Ellipsis,
             RefreshStep.Saving => "Saving the refreshed feeds" + Ellipsis,
+            RefreshStep.Uploading => "Uploading the saved feeds to Blob Storage" + Ellipsis,
             _ => "Starting Refresh all" + Ellipsis,
         };
     }
@@ -454,7 +455,7 @@ public static partial class AppText
         FeedRefreshReason.SourceGone => "its AS isn't in the dataset any more",
         FeedRefreshReason.PickGone => "its pick isn't in the source any more",
         FeedRefreshReason.SourceUnavailable => "its source couldn't be read",
-        FeedRefreshReason.NoFeedType => "no feed type is ticked in Settings",
+        FeedRefreshReason.NoFeedType => "no feed type is ticked " + OnFeedsTab,
         FeedRefreshReason.ExceptionsUnreadable => "the exceptions couldn't be read",
         FeedRefreshReason.SettingsChanged => "the settings changed during the write",
         FeedRefreshReason.FolderUnavailable => "the export folder can't be used",
@@ -478,7 +479,7 @@ public static partial class AppText
         + "removed. Search it by address or network, narrow it by feed and period, or delete it with Clear history. "
         + "Refresh all, on the Saved feeds page, brings every saved feed up to date: it updates the IPinfo dataset when "
         + "a new one is out, checks the cloud sources and the AbuseIPDB blacklist, then writes each feed whose entries "
-        + "changed. With Refresh all while the app is open ticked in Settings, it also runs on its own at the interval "
+        + "changed. With Refresh all while the app is open ticked " + OnPublishingTab + ", it also runs on its own at the interval "
         + "you choose. On a Mac, the keychain can ask once for access after a new version; choose Always Allow, or a "
         + "refresh on its own waits for your answer.";
 }

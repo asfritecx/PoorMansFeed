@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudFeeds;
 using PoorMansFeed.Core.GoogleCloud;
 
@@ -21,8 +22,9 @@ public sealed class GoogleCloudFeedViewModel : CloudFeedPageViewModel
     private IReadOnlyList<RegionOption> _regions = [];
 
     public GoogleCloudFeedViewModel(IGoogleCloudFeedService feeds, IIpInfoService ipinfo, IUiServices ui, IWorkGate gate,
-                                    string? defaultExportFolder = null, IUnsavedSettings? unsaved = null)
-        : base(feeds, ipinfo, ui, defaultExportFolder, AppText.GoogleCloudEmptyInitial, gate, unsaved)
+                                    string? defaultExportFolder = null, IUnsavedSettings? unsaved = null,
+                                    IBlobPublisher? blob = null)
+        : base(feeds, ipinfo, ui, defaultExportFolder, AppText.GoogleCloudEmptyInitial, gate, unsaved, blob)
     {
         _google = feeds;
         _ipinfo = ipinfo;

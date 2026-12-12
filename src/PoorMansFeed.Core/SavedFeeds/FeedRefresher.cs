@@ -2,6 +2,7 @@ using System.Diagnostics;
 using PoorMansFeed.Core.AbuseIpDb;
 using PoorMansFeed.Core.Aws;
 using PoorMansFeed.Core.Azure;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudFeeds;
 using PoorMansFeed.Core.GoogleCloud;
 using PoorMansFeed.Core.History;
@@ -9,8 +10,8 @@ using PoorMansFeed.Core.History;
 namespace PoorMansFeed.Core;
 
 /// <summary>
-/// Refresh all: the dataset, each cloud source and the AbuseIPDB download, then every saved feed, then one save of the
-/// stamps. It keeps nothing between runs and doesn't stop two runs at once: its caller runs one at a time.
+/// Refresh all: the dataset, the cloud sources and the AbuseIPDB download, every saved feed, one save of the stamps,
+/// then their upload. It keeps nothing between runs and doesn't stop two runs at once: its caller runs one at a time.
 /// </summary>
 public sealed class FeedRefresher : IFeedRefresher
 {
@@ -22,9 +23,11 @@ public sealed class FeedRefresher : IFeedRefresher
     private readonly IAzureFeedService _azure;
     private readonly IAwsFeedService _aws;
     private readonly TimeProvider _time;
+    private readonly IBlobPublisher? _blob;
 
+    /// <summary>A null blob publisher runs no upload pass.</summary>
     public FeedRefresher(IIpInfoService ipinfo, IAbuseIpDbService abuse, IGoogleCloudFeedService google,
-                         IAzureFeedService azure, IAwsFeedService aws, TimeProvider time)
+                         IAzureFeedService azure, IAwsFeedService aws, TimeProvider time, IBlobPublisher? blob = null)
     {
         _ipinfo = ipinfo ?? throw new ArgumentNullException(nameof(ipinfo));
         _abuse = abuse ?? throw new ArgumentNullException(nameof(abuse));
@@ -32,6 +35,7 @@ public sealed class FeedRefresher : IFeedRefresher
         _azure = azure ?? throw new ArgumentNullException(nameof(azure));
         _aws = aws ?? throw new ArgumentNullException(nameof(aws));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _blob = blob;
     }
 
     public async Task<RefreshRunResult> RunAsync(IProgress<RefreshProgress>? progress, CancellationToken ct)
@@ -105,6 +109,8 @@ public sealed class FeedRefresher : IFeedRefresher
 
         bool cancelled = await RefreshFeedsAsync(run, ct);
         await CommitAsync(run);
+        if (!cancelled && _blob is { HasUploadLink: true } blob)
+            cancelled = await UploadAsync(run, blob, ct);
         return run.Result(cancelled, FeedRefreshOutcome.Skipped, FeedRefreshReason.Cancelled);
     }
 
@@ -266,7 +272,44 @@ public sealed class FeedRefresher : IFeedRefresher
         return (FromCloud(feed, refresh), refresh.Stamp);
     }
 
-    // After every refresher returned, so no feed lock is held; not cancelled, so the done feeds' stamps are kept
+    // The feeds as stored after the commit, so a superseded feed goes with the page's proof and a removed one
+    // isn't sent. True: cancelled
+    private async Task<bool> UploadAsync(Run run, IBlobPublisher blob, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+            return true;
+        run.Report(RefreshStep.Uploading, 0, 1);
+        SavedFeedsRead read;
+        try
+        {
+            read = await Task.Run(() => _ipinfo.Records.ReadSavedFeeds(), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError($"Refresh all couldn't read the saved feeds again for the upload ({ex.GetType().FullName})");
+            return false;
+        }
+        if (!read.Available)
+            return false;
+
+        List<SavedFeed> feeds = read.Feeds.OrderBy(feed => feed.Key, StringComparer.Ordinal).ToList();
+        try
+        {
+            run.Uploads = await blob.UploadSavedFeedsAsync(feeds, ct);
+            return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError($"Refresh all's upload failed ({ex.GetType().FullName})");
+            return false;
+        }
+    }
+
+    // After every refresher returned, so no feed lock is held; before the upload, so no stamp waits on the network
     private async Task CommitAsync(Run run)
     {
         List<int> stamped = Enumerable.Range(0, run.Feeds.Count).Where(i => run.Stamps[i] is not null).ToList();
@@ -447,6 +490,7 @@ public sealed class FeedRefresher : IFeedRefresher
         public AwsRangeCatalogue? Aws { get; set; }
         public AbuseRefreshDownload? AbuseIpDb { get; set; }
         public bool SaveFailed { get; set; }
+        public IReadOnlyDictionary<string, BlobUploadOutcome>? Uploads { get; set; }
 
         // A caller's handler that throws must not cost the feeds their commit
         public void Report(RefreshStep step, int done, int total, string? feedKey = null, UpdateProgress? dataset = null)
@@ -467,7 +511,7 @@ public sealed class FeedRefresher : IFeedRefresher
             var feeds = new List<FeedRefreshResult>(_feeds.Count);
             for (int i = 0; i < _feeds.Count; i++)
                 feeds.Add(Results[i] ?? NotWritten(_feeds[i], notDone, reason));
-            return new RefreshRunResult(true, Dataset, Sources.ToList(), AbuseIpDb, feeds, cancelled, SaveFailed);
+            return new RefreshRunResult(true, Dataset, Sources.ToList(), AbuseIpDb, feeds, cancelled, SaveFailed, Uploads);
         }
     }
 

@@ -39,6 +39,7 @@ public sealed class SettingsStoreTests
             ModSecurityAction = ModSecurityAction.Deny,
             ModSecurityFirstRuleId = 20_000,
             ModSecurityLocation = "/blocked list",
+            BlobReadLink = "https://acct.blob.core.windows.net/feeds?sp=rl&sig=x",
         };
 
         File.WriteAllBytes(path, SettingsStore.ToJson(original));
@@ -220,6 +221,7 @@ public sealed class SettingsStoreTests
             ModSecurityAction = ModSecurityAction.Deny,
             ModSecurityFirstRuleId = 20_000,
             ModSecurityLocation = "/blocked list",
+            BlobReadLink = "https://acct.blob.core.windows.net/feeds?sp=rl&sig=x",
         };
 
         Assert.Equal(original, SettingsStore.TryRead(SettingsStore.ToJson(original)));
@@ -359,6 +361,34 @@ public sealed class SettingsStoreTests
 
         Assert.Equal(kept ? location : "",
                      SettingsStore.Normalise(new UserSettings { ModSecurityLocation = location }).ModSecurityLocation);
+    }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("", "")]
+    [InlineData(" https://acct.blob.core.windows.net/feeds?sig=x ", " https://acct.blob.core.windows.net/feeds?sig=x ")]
+    public void Normalise_keeps_a_Blob_read_link_and_makes_null_empty(string? stored, string expected)
+    {
+        Assert.Equal(expected, SettingsStore.Normalise(new UserSettings { BlobReadLink = stored! }).BlobReadLink);
+    }
+
+    [Theory]
+    [InlineData(2_048, true)]
+    [InlineData(2_049, false)]
+    public void Normalise_empties_a_Blob_read_link_over_2048_characters(int length, bool kept)
+    {
+        string link = new('x', length);
+
+        Assert.Equal(kept ? link : "", SettingsStore.Normalise(new UserSettings { BlobReadLink = link }).BlobReadLink);
+    }
+
+    [Fact]
+    public void A_settings_file_without_a_Blob_read_link_reads_it_empty()
+    {
+        UserSettings? loaded = SettingsStore.TryRead("""{ "SchemaVersion": 1, "ExportFolder": "" }"""u8.ToArray());
+
+        Assert.NotNull(loaded);
+        Assert.Equal("", loaded.BlobReadLink);
     }
 
     [Fact]

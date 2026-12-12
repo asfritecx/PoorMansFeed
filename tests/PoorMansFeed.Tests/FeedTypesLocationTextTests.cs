@@ -297,8 +297,10 @@ public sealed class FeedTypesLocationTextTests
         Assert.Equal("Deny with status 403", AppText.ModSecurityDeny);
         Assert.Equal("Where your server reads the lists", AppText.ModSecurityLocationLabel);
         Assert.Equal("/etc/modsecurity/lists or https://\u2026", AppText.ModSecurityLocationPlaceholder);
-        Assert.Equal("After Start fresh, raise the first rule id on the Settings page above every rule id already in "
-                     + "your server's configuration.", AppText.ModSecurityStartFreshRuleIds);
+        Assert.Equal("After Start fresh, raise the first rule id " + AppText.OnFeedsTab + " above every rule id already "
+                     + "in your server's configuration.", AppText.ModSecurityStartFreshRuleIds);
+        Assert.Equal("A new list takes this id, or the next one above every id kept, up to 99,999",
+            AppText.ModSecurityFirstRuleIdCaption);
         Assert.StartsWith("The whole location, query included, is kept and shown as plain text,",
             AppText.ModSecurityLocationWarning);
         Assert.Contains(" A SAS signed with a user delegation key stops working when its key expires (ske), within 7 "

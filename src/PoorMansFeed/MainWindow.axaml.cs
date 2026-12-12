@@ -7,6 +7,7 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using GraphiteUi;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed;
 
@@ -32,6 +33,8 @@ public sealed partial class MainWindow : Window
     private RefreshAllRunner? _refreshAll;
     private RefreshTimer? _refreshTimer;
     private bool _pagesLoaded;
+    // The page frame's minimum as the markup sets it, read before Settings first sets it to 0
+    private double? _pageFrameMinHeight;
     // One holder of the App Nap hold: Avalonia's token isn't counted, so a second request would be ended by the first
     private Task<IDisposable>? _appNapRequest;
     private IDisposable? _appNapHold;
@@ -47,6 +50,14 @@ public sealed partial class MainWindow : Window
         _pagesLoaded = true;
         // Tunnel, so the row is recorded before the list's menu, a bubble handler, sees the request
         this.FindControl<ItemsControl>("ResultsList")!.AddHandler(ContextRequestedEvent, RecordMenuRow, RoutingStrategies.Tunnel);
+        // One scroll holds every tab, so a tab would otherwise open at the offset the last one was left at
+        this.FindControl<ListBox>("SettingsTabs")!.SelectionChanged += (_, _) => ResetSettingsScroll();
+    }
+
+    private void ResetSettingsScroll()
+    {
+        if (this.FindControl<ScrollViewer>("SettingsScroll") is { } scroll)
+            scroll.Offset = default;
     }
 
     // The list's own view model, which the menu's commands bind to; a request from no row, such as a gap, records null
@@ -66,7 +77,8 @@ public sealed partial class MainWindow : Window
                                   CloudAddressSearchViewModel? cloudSearch = null,
                                   SavedFeedsViewModel? savedFeeds = null, IFeedRecords? records = null,
                                   IUiServices? ui = null, IWorkGate? gate = null,
-                                  RefreshAllRunner? refreshAll = null, RefreshTimer? refreshTimer = null)
+                                  RefreshAllRunner? refreshAll = null, RefreshTimer? refreshTimer = null,
+                                  IBlobPublisher? blob = null)
     {
         if (_main is not null)
         {
@@ -108,7 +120,7 @@ public sealed partial class MainWindow : Window
         SetDataContext("ChangeHistoryHeading", savedFeeds);
         SetDataContext("ChangeHistoryPage", savedFeeds);
 
-        viewModel.UseCloseChain(BuildCloseChain(viewModel, settings, refreshAll, abuseIpDb, savedFeeds, records, ui, gate));
+        viewModel.UseCloseChain(BuildCloseChain(viewModel, settings, refreshAll, blob, abuseIpDb, savedFeeds, records, ui, gate));
         _wasStopped = viewModel.IsStopped;
         viewModel.Started += MainStarted;
         viewModel.PropertyChanged += MainPropertyChanged;
@@ -268,25 +280,33 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Shows the Settings page, as its nav item does. The macOS menu's Settings item calls it. While start-up has
-    /// stopped no page is reachable, so it does nothing.
+    /// Shows the Settings page, as its nav item does, on the tab given; with none the tab stays. The macOS menu's
+    /// Settings item calls it. While start-up has stopped no page is reachable, so it does nothing, the tab included.
     /// </summary>
-    internal void ShowSettingsPage()
+    internal void ShowSettingsPage(SettingsTab? tab = null)
     {
         if (DataContext is MainViewModel { IsStopped: true })
             return;
+
+        // Set whether or not the page changes: selecting the selected nav item raises nothing
+        if (tab is { } selected && _settings is not null)
+        {
+            _settings.SelectedTab = selected;
+            // The tab may be the one already selected, which raises no SelectionChanged
+            ResetSettingsScroll();
+        }
 
         if (this.FindControl<ListBox>("NavList") is { } nav && this.FindControl<ListBoxItem>("NavSettings") is { } item)
             nav.SelectedItem = item;
     }
 
     /// <summary>
-    /// The macOS menu's Reset API token: shows the Settings page and runs its Reset token, so the outcome is on the
-    /// page's keys line. Nothing runs while the page's command can't.
+    /// The macOS menu's Reset API token: shows the Settings page's API keys tab and runs its Reset token, so the
+    /// outcome is on the page's keys line. Nothing runs while the page's command can't.
     /// </summary>
     internal void ResetTokenFromMenu()
     {
-        ShowSettingsPage();
+        ShowSettingsPage(SettingsTab.Keys);
         if (_settings?.ResetTokenCommand.CanExecute(null) == true)
             _settings.ResetTokenCommand.Execute(null);
     }
@@ -471,6 +491,13 @@ public sealed partial class MainWindow : Window
         SetVisible("SettingsHeading", page == WindowPage.Settings);
         SetVisible("SettingsPage", page == WindowPage.Settings);
 
+        // The list pages' minimum would push the Settings save bar, at the frame's foot, below a short window
+        if (this.FindControl<Border>("PageFrame") is { } frame)
+        {
+            _pageFrameMinHeight ??= frame.MinHeight;
+            frame.MinHeight = page == WindowPage.Settings ? 0 : _pageFrameMinHeight.Value;
+        }
+
         // Enter runs a search only on the lookup page. On the Settings page only the two exception boxes take Enter
         // (ExceptionBoxKeyDown). Showing Settings moves no focus into its boxes.
         if (this.FindControl<Button>("SearchButton") is { } search)
@@ -507,8 +534,8 @@ public sealed partial class MainWindow : Window
                 _ = _savedFeeds.ActivateAsync();
                 break;
             case WindowPage.Settings:
-                // A token or key saved or removed while another page was on show is read again
-                _settings?.RefreshKeyTexts();
+                // The last results give way to what lasts, and a token or key changed on another page is read again
+                _settings?.PageShown();
                 break;
         }
     }
@@ -582,9 +609,9 @@ public sealed partial class MainWindow : Window
     }
 
     // Settings is asked first and the update last, because agreeing to the update's question cancels it. The refresh is
-    // asked before the pages and stopped at its yes, so no page is then asked about work the refresh had under way.
+    // asked before the pages and the upload, and stopped at its yes, so neither is then asked about the refresh's work.
     private static CloseChain BuildCloseChain(MainViewModel viewModel, SettingsPageViewModel? settings,
-                                              RefreshAllRunner? refreshAll,
+                                              RefreshAllRunner? refreshAll, IBlobPublisher? blob,
                                               AbuseIpDbViewModel? abuseIpDb, SavedFeedsViewModel? savedFeeds,
                                               IFeedRecords? records, IUiServices? ui, IWorkGate? gate)
     {
@@ -597,7 +624,13 @@ public sealed partial class MainWindow : Window
             beforeFeedWrites.Add(abuseIpDb);
         if (savedFeeds is not null)
             beforeFeedWrites.Add(savedFeeds);
-        return new CloseChain(beforeFeedWrites, [CloseChain.ForUpdate(viewModel)], records, ui, gate);
+        var afterFeedWrites = new List<ICloseParticipant>();
+        // After the feed-write question, so a busy upload doesn't skip it, and after Refresh all, whose agreed stop
+        // ends its own pass, so that pass isn't asked about twice
+        if (blob is not null)
+            afterFeedWrites.Add(new BlobUploadCloseParticipant(blob, gate, ui));
+        afterFeedWrites.Add(CloseChain.ForUpdate(viewModel));
+        return new CloseChain(beforeFeedWrites, afterFeedWrites, records, ui, gate);
     }
 
     /// <summary>Shows the dataset update window over this one, or brings it forward when it is already shown.</summary>

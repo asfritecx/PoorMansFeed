@@ -3,6 +3,7 @@ using System.Reflection;
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.FeedExceptions;
 
 namespace PoorMansFeed.Tests;
@@ -239,13 +240,11 @@ public sealed class MainViewModelTests
         Assert.False(vm.CopyResultsCommand.CanExecute(null));
         Assert.False(vm.CheckAbuseCommand.CanExecute(null));
         Assert.Equal(TokenResetOutcome.Busy, await vm.ResetTokenAsync());
-        Assert.False(page.SaveSettingsCommand.CanExecute(null));
-        Assert.False(page.RevertSettingsCommand.CanExecute(null));
+        Assert.False(page.SaveCommand.CanExecute(null));
+        Assert.False(page.RevertCommand.CanExecute(null));
         Assert.False(page.ChooseFolderCommand.CanExecute(null));
         Assert.False(page.UseDefaultFolderCommand.CanExecute(null));
         Assert.False(page.AddExceptionCommand.CanExecute(null));
-        Assert.False(page.SaveExceptionsCommand.CanExecute(null));
-        Assert.False(page.RevertExceptionsCommand.CanExecute(null));
         Assert.False(page.ResetTokenCommand.CanExecute(null));
         Assert.False(page.SetAbuseKeyCommand.CanExecute(null));
         Assert.False(page.RemoveAbuseKeyCommand.CanExecute(null));
@@ -921,9 +920,9 @@ public sealed class MainViewModelTests
         var cases = new (UpdateCheckResult Result, string Expected)[]
         {
             (new UpdateCheckResult(UpdateCheckOutcome.NoToken),
-                "No API token could be read. For updates, choose Reset token in Settings."),
+                "No API token could be read. For updates, choose Reset token on the API keys tab of Settings."),
             (new UpdateCheckResult(UpdateCheckOutcome.TokenRejected),
-                "The API token wasn't accepted. Choose Reset token in Settings."),
+                "The API token wasn't accepted. Choose Reset token on the API keys tab of Settings."),
             (new UpdateCheckResult(UpdateCheckOutcome.RateLimited),
                 "IPinfo allows 10 downloads a day and the limit has been reached. Please try again later."),
             (new UpdateCheckResult(UpdateCheckOutcome.RateLimited, TimeSpan.FromSeconds(60)),
@@ -956,7 +955,7 @@ public sealed class MainViewModelTests
         var vm = await StartAsync(service, new FakeUi());
 
         Assert.Equal(0, service.CheckCalls);
-        Assert.Equal("No API token could be read. For updates, choose Reset token in Settings.", vm.DatasetDetailText);
+        Assert.Equal("No API token could be read. For updates, choose Reset token on the API keys tab of Settings.", vm.DatasetDetailText);
         Assert.Equal("Update check failed", vm.PillText);
     }
 
@@ -1052,7 +1051,7 @@ public sealed class MainViewModelTests
     {
         var cases = new (UpdateFailure Failure, string Expected)[]
         {
-            (UpdateFailure.TokenRejected, "The API token wasn't accepted. Choose Reset token in Settings."),
+            (UpdateFailure.TokenRejected, "The API token wasn't accepted. Choose Reset token on the API keys tab of Settings."),
             (UpdateFailure.RateLimited, "IPinfo allows 10 downloads a day and the limit has been reached. Please try again later."),
             (UpdateFailure.Offline, "The dataset couldn't be downloaded. Check the network connection, then try again."),
             (UpdateFailure.ChecksumMismatch, "The download couldn't be verified, so it was discarded. Please try again."),
@@ -1577,6 +1576,132 @@ public sealed class MainViewModelTests
         Assert.Equal("Exported 2 networks to 3 files", vm.ResultsActionText);
     }
 
+    // ----- the upload after an export -----
+
+    private static readonly BlobUploadOutcome UploadedTwo =
+        new(true, 2, 0, BlobUploadFailure.None, null, false, null, false, BlobLinkProblem.None);
+
+    private static async Task<(MainViewModel Vm, FakeIpInfoService Service, WorkGate Gate)> ExportReadyAsync(
+        FakeBlobPublisher? blob, ExportResult result)
+    {
+        var service = WithDataset();
+        var gate = new WorkGate();
+        var vm = new MainViewModel(service, new FakeUi(), null, null, gate, blob: blob)
+        {
+            ProgressFactory = handler => new ImmediateProgress<UpdateProgress>(handler),
+        };
+        await vm.InitializeAsync();
+        if (vm.PendingCheck is { } check)
+            await check;
+        service.SearchFunc = (_, _) => FoundResult(AsnQuery(), 2, 2);
+        vm.SearchText = "AS15169";
+        await vm.SearchCommand.ExecuteAsync(null);
+        service.ExportPlan = new ExportPlan(2, "Google LLC", []);
+        service.ExportResult = result;
+        return (vm, service, gate);
+    }
+
+    private static ExportResult WrittenExport() =>
+        new(ExportFailure.None, ["AS15169.txt", "fortigate/AS15169_ipv4.txt"], 2, 0,
+            FeedChanges: [PageUploadTests.Change("/x/fortigate/AS15169_ipv4.txt", "aa11")]);
+
+    [Fact]
+    public async Task AnExportUploadsItsFeedFilesAndTheLineCarriesTheOutcome()
+    {
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = hold };
+        var (vm, _, gate) = await ExportReadyAsync(blob, WrittenExport());
+
+        Task export = vm.ExportCommand.ExecuteAsync(null);
+
+        Assert.Equal([new FeedUploadFile("/x/fortigate/AS15169_ipv4.txt", "aa11")], blob.LastFiles);
+        Assert.Equal("Exported 2 networks to 2 files. " + AppText.BlobUploading, vm.ResultsActionText);
+        Assert.False(vm.ExportCommand.CanExecute(null));
+        Assert.True(gate.IsPageWorking);
+        hold.SetResult();
+        await export.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(AppText.WithUpload("Exported 2 networks to 2 files", AppText.BlobUploadSentence(UploadedTwo)),
+                     vm.ResultsActionText);
+        Assert.False(gate.IsPageWorking);
+        Assert.Equal(1, blob.UploadFilesCalls);
+    }
+
+    [Fact]
+    public async Task ASearchDuringAnExportsUploadKeepsItsOwnLine()
+    {
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = hold };
+        var (vm, service, _) = await ExportReadyAsync(blob, WrittenExport());
+
+        Task export = vm.ExportCommand.ExecuteAsync(null);
+        service.SearchFunc = (_, _) => FoundResult(Parsed("8.8.8.8"), 1, 1);
+        vm.SearchText = "8.8.8.8";
+        await vm.SearchCommand.ExecuteAsync(null);
+        string searched = vm.ResultsActionText;
+        hold.SetResult();
+        await export.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(AppText.ExportIpNote, searched);
+        Assert.Equal(searched, vm.ResultsActionText);
+        Assert.Equal(1, blob.UploadFilesCalls);
+    }
+
+    [Fact]
+    public async Task AnExportWithNoUploadLinkUploadsNothingAndKeepsItsLine()
+    {
+        var blob = new FakeBlobPublisher { HasUploadLink = false, UploadFilesResult = UploadedTwo };
+        var (vm, _, _) = await ExportReadyAsync(blob, WrittenExport());
+
+        await vm.ExportCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.Equal("Exported 2 networks to 2 files", vm.ResultsActionText);
+    }
+
+    [Fact]
+    public async Task AFailedExportUploadsNothing()
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo };
+        var (vm, _, _) = await ExportReadyAsync(blob, new ExportResult(ExportFailure.WriteFailed, [], 0, 0,
+            FeedChanges: [PageUploadTests.Change("/x/fortigate/AS15169_ipv4.txt", "aa11")]));
+
+        await vm.ExportCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.DoesNotContain("Blob Storage", vm.ResultsActionText);
+    }
+
+    [Fact]
+    public async Task AnExportUploadStoppedByTheCloseSaysSoAndThrowsNothing()
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = new TaskCompletionSource() };
+        var (vm, _, _) = await ExportReadyAsync(blob, WrittenExport());
+
+        Task export = vm.ExportCommand.ExecuteAsync(null);
+        await blob.StopAsync();
+        await export.WaitAsync(TimeSpan.FromSeconds(5));
+
+        BlobUploadOutcome stopped = new(true, 0, 0, BlobUploadFailure.Stopped, null, false, null, false, BlobLinkProblem.None);
+        Assert.Equal(AppText.WithUpload("Exported 2 networks to 2 files", AppText.BlobUploadSentence(stopped)),
+                     vm.ResultsActionText);
+    }
+
+    [Fact]
+    public async Task AnExportUploadEndedByTheViewModelsDisposeShowsNothingMore()
+    {
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = new TaskCompletionSource() };
+        var (vm, _, _) = await ExportReadyAsync(blob, WrittenExport());
+
+        Task export = vm.ExportCommand.ExecuteAsync(null);
+        string uploading = vm.ResultsActionText;
+        vm.Dispose();
+        await export.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(blob.LastToken.IsCancellationRequested);
+        Assert.Equal(uploading, vm.ResultsActionText);
+    }
+
     [Fact]
     public async Task ExportWithLargeRangesPromptsWithEveryRangeUnticked()
     {
@@ -1594,7 +1719,7 @@ public sealed class MainViewModelTests
 
         LargeRangePrompt prompt = Assert.Single(ui.LargeRangePrompts);
         Assert.Equal("Export AS15169?", prompt.Title);
-        Assert.Equal("1 network is larger than the limits in Settings (IPv4 /16, IPv6 /32). It's left out of the export unless you tick it.", prompt.Message);
+        Assert.Equal("1 network is larger than the limits on the General tab of Settings (IPv4 /16, IPv6 /32). It's left out of the export unless you tick it.", prompt.Message);
         Assert.Single(prompt.Choices);
         Assert.All(prompt.Choices, choice => Assert.False(choice.IsIncluded));
         Assert.Equal(new[] { "10.0.0.0/8" }, service.LastIncluded!.ToArray());
@@ -1709,6 +1834,7 @@ public sealed class MainViewModelTests
 
         Assert.Equal(1, ui.ConfigureFeedsAsks);
         Assert.Equal(1, ui.SettingsPageShows);
+        Assert.Equal(SettingsTab.Feeds, ui.LastSettingsTab);
         Assert.Empty(ui.LargeRangePrompts);
         Assert.Equal(0, service.ExportCalls);
         Assert.True(vm.ExportCommand.CanExecute(null));
@@ -1834,9 +1960,9 @@ public sealed class MainViewModelTests
             (new ExportResult(ExportFailure.None, ["a"], 4, 1), "Exported 4 networks to 1 file" + Dash + "1 large range left out"),
             (new ExportResult(ExportFailure.None, [], 0, 3), "Nothing was exported" + Dash + "every network is a large range that was left out"),
             (new ExportResult(ExportFailure.NothingToExport, [], 0, 0), "Nothing was exported" + Dash + "every network is a large range that was left out"),
-            (new ExportResult(ExportFailure.FolderUnavailable, [], 0, 0), "The export folder couldn't be used. Choose another folder in Settings."),
+            (new ExportResult(ExportFailure.FolderUnavailable, [], 0, 0), "The export folder couldn't be used. Choose another folder on the General tab of Settings."),
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0), "The export couldn't be written. Please try again or contact the Infra Team."),
-            (new ExportResult(ExportFailure.ExceptionsUnreadable, [], 0, 0), "The exceptions list couldn't be read, so no feed was written. Open Settings to fix it."),
+            (new ExportResult(ExportFailure.ExceptionsUnreadable, [], 0, 0), "The exceptions list couldn't be read, so no feed was written. Open the Exceptions tab of Settings to fix it."),
             (new ExportResult(ExportFailure.None, ["a", "b"], 4, 0, 2, 0), "Exported 4 networks to 2 files" + Dash + "2 networks cut by exceptions"),
             (new ExportResult(ExportFailure.None, ["a", "b"], 4, 0, 0, 1), "Exported 4 networks to 2 files" + Dash + "1 network removed by exceptions"),
             (new ExportResult(ExportFailure.None, ["a", "b"], 4, 1, 1, 3),
@@ -1860,13 +1986,13 @@ public sealed class MainViewModelTests
                               EmptiedFiles: ["/x/fortigate/AS15169_ipv6.txt"]) with { NoFeedType = true },
              "Exported 4 networks to 2 files" + Dash + "2 networks removed by exceptions" + Dash
              + Path.Combine("fortigate", "AS15169_ipv6.txt") + " was emptied" + Dash
-             + "no feed was written, because no feed type is ticked in Settings"),
+             + "no feed was written, because no feed type is ticked on the Feeds tab of Settings"),
             (new ExportResult(ExportFailure.None, ["a"], 1, 0) with { NoFeedType = true },
-             "Exported 1 network to 1 file" + Dash + "no feed was written, because no feed type is ticked in Settings"),
+             "Exported 1 network to 1 file" + Dash + "no feed was written, because no feed type is ticked on the Feeds tab of Settings"),
             (new ExportResult(ExportFailure.NothingToExport, [], 0, 0) with { NoFeedType = true, WholeRangesLeftOut = 1 },
              "Nothing was exported" + Dash + "every network is a large range that was left out"),
             (new ExportResult(ExportFailure.FolderUnavailable, [], 0, 0) with { NoFeedType = true, WholeRangesLeftOut = 1 },
-             "The export folder couldn't be used. Choose another folder in Settings."),
+             "The export folder couldn't be used. Choose another folder on the General tab of Settings."),
         };
 
         foreach ((ExportResult result, string expected) in cases)
@@ -1905,7 +2031,7 @@ public sealed class MainViewModelTests
         // The no-type text sits before the unsaved note
         service.ExportResult = new ExportResult(ExportFailure.None, ["a"], 4, 0) with { NoFeedType = true };
         await vm.ExportCommand.ExecuteAsync(null);
-        Assert.Equal("Exported 4 networks to 1 file" + Dash + "no feed was written, because no feed type is ticked in Settings"
+        Assert.Equal("Exported 4 networks to 1 file" + Dash + "no feed was written, because no feed type is ticked on the Feeds tab of Settings"
             + AppText.UnsavedSettingsNote, vm.ResultsActionText);
         service.ExportResult = new ExportResult(ExportFailure.None, ["a"], 4, 0);
 
@@ -2815,7 +2941,7 @@ public sealed class MainViewModelTests
 
         await vm.SearchCommand.ExecuteAsync(null);
 
-        Assert.Equal("IPv6 is turned off in Settings.", vm.ResultsEmptyText);
+        Assert.Equal("IPv6 is turned off on the General tab of Settings.", vm.ResultsEmptyText);
         Assert.Empty(vm.Results);
     }
 
@@ -2905,7 +3031,7 @@ public sealed class MainViewModelTests
         Assert.Equal(1, service.ClearTokenCalls);
         Assert.Equal(new[] { TokenPromptReason.Reset }, ui.TokenPrompts);
         Assert.Equal(DatasetState.CheckFailed, vm.State);
-        Assert.Equal("No API token could be read. For updates, choose Reset token in Settings.", vm.DatasetDetailText);
+        Assert.Equal("No API token could be read. For updates, choose Reset token on the API keys tab of Settings.", vm.DatasetDetailText);
         Assert.Equal("Update check failed", vm.PillText);
     }
 

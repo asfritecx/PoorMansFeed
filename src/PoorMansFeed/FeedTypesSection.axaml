@@ -11,23 +11,25 @@
     <CheckBox x:Name="WriteModSecurityListsBox" Content="{x:Static vm:AppText.WriteModSecurityListsLabel}"
               IsChecked="{Binding Settings.WriteModSecurityLists}" />
 
-    <!-- The ModSecurity defaults: each input is off while ModSecurity is unticked, and the texts stay readable -->
-    <StackPanel Spacing="8" Margin="24,0,0,0">
+    <!-- The ModSecurity defaults show only while ModSecurity is ticked: only the user's own tick changes the height -->
+    <StackPanel Spacing="8" Margin="24,0,0,0" IsVisible="{Binding Settings.WriteModSecurityLists}">
       <TextBlock Text="{x:Static vm:AppText.ModSecurityLocationLabel}" TextWrapping="Wrap" />
       <!-- Twice the longest location, so a long paste is kept long enough to be refused, not cut to a valid link -->
       <TextBox x:Name="ModSecurityLocationBox" Classes="mono" MaxLength="4096"
                PlaceholderText="{x:Static vm:AppText.ModSecurityLocationPlaceholder}"
                Text="{Binding Settings.ModSecurityLocation}" IsEnabled="{Binding Settings.CanEditModSecurity}"
                AutomationProperties.Name="{x:Static vm:AppText.ModSecurityLocationName}" />
-      <!-- As tall as the longest note at the smallest width, so the page doesn't move as the note changes -->
-      <TextBlock x:Name="ModSecurityLocationNote" Classes="small secondary" Height="80" TextWrapping="Wrap"
-                 Text="{Binding Settings.LocationNote.Text}"
+      <!-- Two lines at a fixed height, so the page doesn't move as the note changes; the whole note is its tooltip -->
+      <TextBlock x:Name="ModSecurityLocationNote" Classes="small secondary" Height="32" TextWrapping="Wrap"
+                 MaxLines="2" TextTrimming="CharacterEllipsis"
+                 Text="{Binding Settings.LocationNote.Text}" ToolTip.Tip="{Binding Settings.LocationNote.Text}"
                  Classes.critical="{Binding Settings.LocationNote.IsError}"
                  Classes.caution="{Binding Settings.LocationNote.IsCaution}"
                  Classes.placeholder="{Binding !Settings.LocationNote.HasNote}"
                  AutomationProperties.LiveSetting="Polite" />
-      <TextBlock x:Name="ModSecurityLocationWarning" Text="{x:Static vm:AppText.ModSecurityLocationWarning}"
-                 Classes="caption" TextWrapping="Wrap" />
+      <TextBlock x:Name="ModSecurityLocationWarning" Text="{x:Static vm:AppText.ModSecurityLocationWarningShort}"
+                 Classes="caption" TextTrimming="CharacterEllipsis"
+                 ToolTip.Tip="{x:Static vm:AppText.ModSecurityLocationWarning}" />
       <TextBlock Text="{x:Static vm:AppText.ModSecurityActionLabel}" />
       <!-- Grouped by their shared parent, so no radio may be wrapped in a panel of its own -->
       <StackPanel Orientation="Horizontal" Spacing="16">

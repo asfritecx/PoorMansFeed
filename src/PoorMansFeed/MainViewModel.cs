@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.FeedExceptions;
 using GraphiteUi;
 
@@ -29,6 +30,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly AbuseKeyPrompt? _abuseKeys;
     // The Settings page's unsaved edits, read just before an export writes; null when there is no page
     private readonly IUnsavedSettings? _unsaved;
+    private readonly IBlobPublisher? _blob;
     private readonly string _defaultExportFolder;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _operationCts;
@@ -44,6 +46,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _newestSearchKeepsCheck;
     // Whether the AbuseIPDB check wrote the results line; a kept settings rerun keeps the line only while it is the check's
     private bool _checkOwnsLine;
+    private int _resultsLineVersion;
     private bool _started;
     private bool _disposed;
     private ResultRow? _menuRow;
@@ -113,9 +116,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// The window's composition: the gate is shared with the other pages, so a dialog or an update on one holds them all.
     /// </summary>
     internal MainViewModel(IIpInfoService service, IUiServices ui, string? defaultExportFolder, IAbuseIpDbService? abuse,
-        WorkGate? gate, AbuseKeyPrompt? abuseKeys = null, IUnsavedSettings? unsaved = null)
+        WorkGate? gate, AbuseKeyPrompt? abuseKeys = null, IUnsavedSettings? unsaved = null, IBlobPublisher? blob = null)
     {
         _service = service;
+        _blob = blob;
         _ui = ui;
         _abuse = abuse;
         _unsaved = unsaved;
@@ -1162,7 +1166,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             if (choice == ConfigureFeedsChoice.OpenSettings)
             {
-                _ui.ShowSettingsPage();
+                _ui.ShowSettingsPage(SettingsTab.Feeds);
                 return;
             }
 
@@ -1208,10 +1212,40 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        SetResultsAction(ExportMessage(result, unsaved));
-        if (result.Failure == ExportFailure.None && !_disposed)
+        string line = ExportMessage(result, unsaved);
+        SetResultsAction(line);
+        if (result.Failure != ExportFailure.None || _disposed)
         {
-            _rulesFiles.Set(rulesMark, result.ModSecurityFiles);
+            return;
+        }
+
+        _rulesFiles.Set(rulesMark, result.ModSecurityFiles);
+        // Search and Check AbuseIPDB stay on during the upload, so it writes the line only while the line is still
+        // its own
+        int owned = _resultsLineVersion;
+        BlobUploadOutcome? upload;
+        try
+        {
+            upload = await PageUpload.RunAsync(_blob, PageUpload.WrittenFiles(result.FeedChanges),
+                () =>
+                {
+                    if (_resultsLineVersion != owned)
+                    {
+                        return;
+                    }
+
+                    SetResultsAction(AppText.WithUpload(line, AppText.BlobUploading));
+                    owned = _resultsLineVersion;
+                }, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.Token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (!_disposed && _resultsLineVersion == owned)
+        {
+            SetResultsAction(AppText.WithUpload(line, upload is null ? null : AppText.BlobUploadSentence(upload)));
         }
     }
 
@@ -1799,6 +1833,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void SetResultsAction(string text, bool fromCheck = false)
     {
+        _resultsLineVersion++;
         _checkOwnsLine = fromCheck;
         ResultsActionText = text;
         HasResultsAction = text.Length > 0;

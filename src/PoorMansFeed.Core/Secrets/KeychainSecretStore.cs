@@ -20,6 +20,9 @@ internal sealed class KeychainSecretStore : ISecretStore
     /// <summary>The config.db key's account, under the same <see cref="ServiceName"/>.</summary>
     internal const string ConfigKeyAccountName = "config-key";
 
+    /// <summary>The Blob Storage upload link's account, under the same <see cref="ServiceName"/>.</summary>
+    internal const string BlobUploadLinkAccountName = "blob-upload-link";
+
     private readonly string _markerPath;
     private readonly Storage _storage;
 

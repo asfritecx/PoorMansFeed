@@ -755,7 +755,7 @@ public sealed partial class MainWindowTests
             write.Dispose();
             if (!closed)
             {
-                settings.RevertSettingsCommand.Execute(null);
+                settings.RevertCommand.Execute(null);
                 window.Close();
             }
         }
@@ -805,7 +805,7 @@ public sealed partial class MainWindowTests
             write.Dispose();
             if (!closed)
             {
-                settings.RevertSettingsCommand.Execute(null);
+                settings.RevertCommand.Execute(null);
                 window.Close();
             }
         }

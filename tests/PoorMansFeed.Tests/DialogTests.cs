@@ -44,7 +44,7 @@ public sealed class DialogTests
 
     private static LargeRangePrompt SamplePrompt() => new(
         "Export AS15169?",
-        "3 networks are larger than the limits in Settings (IPv4 /16, IPv6 /32).",
+        "3 networks are larger than the limits on the General tab of Settings (IPv4 /16, IPv6 /32).",
         [
             new LargeRangeChoice("10.0.0.0/8", "16,777,216 addresses"),
             new LargeRangeChoice("172.16.0.0/12", "1,048,576 addresses"),

@@ -24,20 +24,23 @@ public sealed record UserSettings
     public ModSecurityAction ModSecurityAction { get; init; } = ModSecurityAction.LogOnly;
     public int ModSecurityFirstRuleId { get; init; } = ModSecurityLimits.DefaultFirstRuleId;
     public string ModSecurityLocation { get; init; } = "";       // its content is checked where a rule is built
+    public string BlobReadLink { get; init; } = "";              // a read-only SAS the firewalls fetch the uploaded feeds with
 
     // A method, so the JSON doesn't carry it; every write asks this rather than the fields, so a new type is one change
     public bool TicksAnyFeedType() => WriteFortigateFeeds || WriteModSecurityLists;
 
     private const string HiddenLocationText = "(hidden)";
 
-    // The location can carry a SAS, so the text form prints a mark in its place; every other member prints as usual
+    // The location and the read link can carry a SAS, so the text form prints a mark in their place; every other member
+    // prints as usual
     public override string ToString()
     {
-        string shown = string.IsNullOrEmpty(ModSecurityLocation) ? "" : HiddenLocationText;
-        var copy = this with { ModSecurityLocation = shown };
+        var copy = this with { ModSecurityLocation = Hidden(ModSecurityLocation), BlobReadLink = Hidden(BlobReadLink) };
         var text = new StringBuilder("UserSettings { ");
         if (copy.PrintMembers(text))
             text.Append(' ');
         return text.Append('}').ToString();
     }
+
+    private static string Hidden(string value) => string.IsNullOrEmpty(value) ? "" : HiddenLocationText;
 }

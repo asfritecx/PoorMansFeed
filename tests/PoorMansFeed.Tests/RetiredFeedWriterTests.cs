@@ -293,6 +293,25 @@ public sealed class RetiredFeedWriterTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_temp.ExportFolder, "fortigate")));
     }
 
+    [Theory]
+    [InlineData(FeedKind.Asn, "AS13335", 6)]
+    [InlineData(FeedKind.GoogleCloud, "GoogleCloud_us-east1", 4)]
+    public void RetiredFileKeys_names_exactly_the_files_a_retire_rewrites(FeedKind kind, string key, int count)
+    {
+        string[] candidates = [.. FeedTypes.All.SelectMany(type =>
+            new[] { "_ipv4", "_ipv6", "" }.Select(suffix => FeedTypes.FolderName(type) + "/" + key + suffix + ".txt"))];
+        foreach (string candidate in candidates)
+            Plant(Path.Combine(_temp.ExportFolder, candidate.Replace('/', Path.DirectorySeparatorChar)), "8.8.8.0/24");
+
+        IReadOnlyList<string> keys = RetiredFeedWriter.RetiredFileKeys(kind, key);
+        RetireResult result = Retire(_ipinfo, kind, key);
+
+        Assert.Equal(count, keys.Count);
+        Assert.Equal(keys, result.Files.Select(path => SavedFeedWriteProof.KeyOf(_temp.ExportFolder, path)));
+        Assert.All(keys, fileKey => Assert.True(SavedFeedWriteProof.IsFileKey(fileKey)));
+        Assert.Empty(RetiredFeedWriter.RetiredFileKeys(kind, "bad/key"));
+    }
+
     [Fact]
     public async Task No_file_of_the_feed_retires_nothing_makes_no_folder_and_records_nothing()
     {

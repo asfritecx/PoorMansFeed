@@ -5,10 +5,12 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.FeedExceptions;
 
 namespace PoorMansFeed.Tests;
@@ -29,6 +31,7 @@ public sealed class SettingsPageTests
         public required SettingsPageViewModel Page { get; init; }
         public required FakeIpInfoService Service { get; init; }
         public required FakeUi Ui { get; init; }
+        public required FakeBlobPublisher Blob { get; init; }
 
         public T Find<T>(string name) where T : Control => Window.FindControl<T>(name)!;
     }
@@ -56,9 +59,10 @@ public sealed class SettingsPageTests
     // The window as the app composes it: one gate for Lookup and the page, started, with the Settings page on show
     private static async Task<Shown> ShowAsync(FakeIpInfoService? service = null, FakeAbuseIpDbService? abuse = null,
         double width = 1280, double height = 880, bool navigate = true, FakeUi? ui = null,
-        Action<FakeIpInfoService>? beforeStart = null)
+        Action<FakeIpInfoService>? beforeStart = null, FakeBlobPublisher? blob = null)
     {
         service ??= WithDataset();
+        blob ??= new FakeBlobPublisher { HasUploadLink = false };
         ui ??= new FakeUi();
         var gate = new WorkGate();
         AbuseKeyPrompt? keys = abuse is null ? null : new AbuseKeyPrompt(ui, abuse, gate);
@@ -66,7 +70,8 @@ public sealed class SettingsPageTests
         {
             ProgressFactory = handler => new ImmediateProgress<UpdateProgress>(handler),
         };
-        var page = new SettingsPageViewModel(service, ui, DefaultFolder, gate, main.ResetTokenAsync, abuse, keys);
+        var page = new SettingsPageViewModel(service, ui, DefaultFolder, gate, main.ResetTokenAsync, abuse, keys,
+            blob: blob, blobLinks: new BlobLinkPrompt(ui, blob, gate));
         var window = new MainWindow();
         window.AttachViewModel(main, settings: page);
         beforeStart?.Invoke(service);
@@ -79,7 +84,7 @@ public sealed class SettingsPageTests
         window.Width = width;
         window.Height = height;
         window.Show();
-        var shown = new Shown { Window = window, Main = main, Page = page, Service = service, Ui = ui };
+        var shown = new Shown { Window = window, Main = main, Page = page, Service = service, Ui = ui, Blob = blob };
         if (navigate)
         {
             Navigate(shown, "NavSettings");
@@ -102,6 +107,23 @@ public sealed class SettingsPageTests
         shown.Find<ListBox>("NavList").SelectedItem = shown.Find<ListBoxItem>(item);
         Settle(shown.Window);
     }
+
+    // A control on a hidden tab has no bounds and takes no focus or click, so a test shows its tab first
+    private static void SelectTab(Shown shown, SettingsTab tab)
+    {
+        shown.Page.SelectedTab = tab;
+        Settle(shown.Window);
+    }
+
+    private static readonly (SettingsTab Tab, string Panel, string[] Controls)[] Tabs =
+    [
+        (SettingsTab.General, "GeneralPanel", ["SettingsCard", "ExportFolderText", "IPv6EnabledBox", "IPv4PrefixBox"]),
+        (SettingsTab.Feeds, "FeedsPanel", ["FeedsCard", "FeedTypesSection", "FortigateEnabledBox", "AbuseIpDbKeepDaysBox"]),
+        (SettingsTab.Publishing, "PublishingPanel",
+            ["BlobCard", "TestBlobLinkButton", "BlobStatus", "BlobReadLinkText", "RefreshAllCard", "RefreshAllOnTimerBox"]),
+        (SettingsTab.Keys, "KeysPanel", ["KeysCard", "ResetTokenButton", "KeysStatus"]),
+        (SettingsTab.Exceptions, "ExceptionsPanel", ["ExceptionsEditor", "NetworkBox", "ExceptionsListCard", "ExceptionsCountText"]),
+    ];
 
     private static void PressKey(Window window, Key key, PhysicalKey physical)
     {
@@ -216,13 +238,14 @@ public sealed class SettingsPageTests
         {
             FakeIpInfoService service = WithDataset();
             service.Exceptions = Exceptions(rows);
-            Shown shown = await ShowAsync(service);
+            Shown shown = await ShowAsync(service, width: 960, height: 600);
             try
             {
+                SelectTab(shown, SettingsTab.Exceptions);
                 ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
                 ScrollViewer list = shown.Find<ScrollViewer>("ExceptionsScroll");
                 Border card = shown.Find<Border>("ExceptionsListCard");
-                Assert.True(page.Extent.Height > page.Viewport.Height, "The Settings page does not scroll at 1280x880.");
+                Assert.True(page.Extent.Height > page.Viewport.Height, "The Exceptions tab does not scroll at 960x600.");
 
                 // Bring the list's top edge just into view, so the page still has room to scroll
                 Point cardInPage = card.TranslatePoint(new Point(0, 0), (Visual)page.Content!)!.Value;
@@ -256,13 +279,18 @@ public sealed class SettingsPageTests
     [AvaloniaFact]
     public async Task AFractionTypedIntoANumberBoxIsNeverSaved()
     {
-        foreach (string name in new[] { "AbuseIpDbKeepDaysBox", "IPv4PrefixBox", "IPv6PrefixBox" })
+        foreach ((string name, SettingsTab tab) in new[]
+                 {
+                     ("AbuseIpDbKeepDaysBox", SettingsTab.Feeds), ("IPv4PrefixBox", SettingsTab.General),
+                     ("IPv6PrefixBox", SettingsTab.General),
+                 })
         {
             FakeIpInfoService service = WithDataset();
             service.Settings = SavedSettings() with { IPv6Enabled = true };
             Shown shown = await ShowAsync(service);
             try
             {
+                SelectTab(shown, tab);
                 NumericUpDown box = shown.Find<NumericUpDown>(name);
                 Assert.True(box.IsEffectivelyEnabled, name);
                 box.Focus();
@@ -275,9 +303,9 @@ public sealed class SettingsPageTests
                 Button save = shown.Find<Button>("SettingsSaveButton");
                 Assert.Equal(2.7m, box.Value);
                 Assert.Equal("3", box.Text);
-                Assert.Equal(AppText.WholeNumberRequired, shown.Find<TextBlock>("SettingsStatus").Text);
+                Assert.Equal(AppText.ProblemOnTab(AppText.WholeNumberRequired, tab), shown.Find<TextBlock>("SettingsStatus").Text);
                 Assert.False(save.IsEffectivelyEnabled, name);
-                Assert.False(shown.Page.SaveSettingsCommand.CanExecute(null), name);
+                Assert.False(shown.Page.SaveCommand.CanExecute(null), name);
                 Assert.Equal(0, shown.Service.SaveSettingsCalls);
             }
             finally
@@ -346,6 +374,7 @@ public sealed class SettingsPageTests
         Shown shown = await ShowAsync();
         try
         {
+            SelectTab(shown, SettingsTab.Feeds);
             ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
             TextBlock status = shown.Find<TextBlock>("SettingsStatus");
             double extentBefore = page.Extent.Height;
@@ -355,9 +384,9 @@ public sealed class SettingsPageTests
             Settle(shown.Window);
 
             Assert.False(shown.Find<Button>("SettingsSaveButton").IsEffectivelyEnabled);
-            Assert.Equal(AppText.ChooseAddressFamily, status.Text);
+            Assert.Equal("Choose at least one address family on the Feeds tab.", status.Text);
             Assert.Contains("critical", status.Classes);
-            Assert.Equal(18d, status.Bounds.Height);
+            Assert.Equal(32d, status.Bounds.Height);
             Assert.Equal(extentBefore, page.Extent.Height);
         }
         finally
@@ -389,14 +418,15 @@ public sealed class SettingsPageTests
     }
 
     [AvaloniaFact]
-    public async Task TheRefreshTimerSectionComesAfterTheKeepDaysAndItsBoxIsOnOnlyWhileTicked()
+    public async Task TheRefreshTimerCardFollowsTheBlobCardAndItsBoxIsOnOnlyWhileTicked()
     {
         Shown shown = await ShowAsync();
         try
         {
+            SelectTab(shown, SettingsTab.Publishing);
             CheckBox timer = shown.Find<CheckBox>("RefreshAllOnTimerBox");
             NumericUpDown hours = shown.Find<NumericUpDown>("RefreshAllEveryHoursBox");
-            NumericUpDown keepDays = shown.Find<NumericUpDown>("AbuseIpDbKeepDaysBox");
+            Border card = shown.Find<Border>("RefreshAllCard");
             ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
             double extentBefore = page.Extent.Height;
 
@@ -408,8 +438,9 @@ public sealed class SettingsPageTests
             Assert.Equal((decimal)RefreshAllLimits.MaxHours, hours.Maximum);
             Assert.Equal((decimal?)RefreshAllLimits.DefaultHours, hours.Value);
             Assert.False(hours.IsEffectivelyEnabled);
-            Assert.True(timer.TranslatePoint(default, keepDays)!.Value.Y > 0);
-            Assert.Same(shown.Find<StackPanel>("SettingsInputs"), timer.FindAncestorOfType<StackPanel>()!.Parent);
+            Assert.Contains(card, timer.GetVisualAncestors());
+            Assert.Contains(card, hours.GetVisualAncestors());
+            Assert.True(BoundsIn(shown.Find<Border>("BlobCard"), shown.Window).Bottom < BoundsIn(card, shown.Window).Top);
 
             timer.IsChecked = true;
             Settle(shown.Window);
@@ -420,7 +451,7 @@ public sealed class SettingsPageTests
             hours.Value = null;
             Settle(shown.Window);
             Assert.False(shown.Find<Button>("SettingsSaveButton").IsEffectivelyEnabled);
-            Assert.Equal(AppText.EnterRefreshAllHours, shown.Find<TextBlock>("SettingsStatus").Text);
+            Assert.Equal(AppText.ProblemOnTab(AppText.EnterRefreshAllHours, SettingsTab.Publishing), shown.Find<TextBlock>("SettingsStatus").Text);
             Assert.Equal(extentBefore, page.Extent.Height);
         }
         finally
@@ -435,6 +466,7 @@ public sealed class SettingsPageTests
         Shown shown = await ShowAsync();
         try
         {
+            SelectTab(shown, SettingsTab.Feeds);
             ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
             TextBlock status = shown.Find<TextBlock>("SettingsStatus");
             double extentBefore = page.Extent.Height;
@@ -443,8 +475,8 @@ public sealed class SettingsPageTests
             Settle(shown.Window);
 
             Assert.False(shown.Find<Button>("SettingsSaveButton").IsEffectivelyEnabled);
-            Assert.Equal(AppText.EnterKeepDays, status.Text);
-            Assert.Equal(18d, status.Bounds.Height);
+            Assert.Equal(AppText.ProblemOnTab(AppText.EnterKeepDays, SettingsTab.Feeds), status.Text);
+            Assert.Equal(32d, status.Bounds.Height);
             Assert.Equal(extentBefore, page.Extent.Height);
         }
         finally
@@ -511,7 +543,7 @@ public sealed class SettingsPageTests
             Settle(shown.Window);
 
             Assert.False(shown.Find<Button>("SettingsSaveButton").IsEffectivelyEnabled);
-            Assert.Equal(AppText.ChooseAddressFamily, shown.Find<TextBlock>("SettingsStatus").Text);
+            Assert.Equal(AppText.ProblemOnTab(AppText.ChooseAddressFamily, SettingsTab.Feeds), shown.Find<TextBlock>("SettingsStatus").Text);
         }
         finally
         {
@@ -520,25 +552,56 @@ public sealed class SettingsPageTests
     }
 
     [AvaloniaFact]
-    public async Task EnterOnTheSettingsPageNeverSaves()
+    public async Task EnterOnEveryTabNeverSaves()
     {
         Shown shown = await ShowAsync();
         try
         {
             shown.Find<NumericUpDown>("AbuseIpDbKeepDaysBox").Value = 60;
+            shown.Page.Exceptions.NetworkText = "203.0.113.0/24";
             Settle(shown.Window);
             Assert.True(shown.Find<Button>("SettingsSaveButton").IsEffectivelyEnabled);
             Assert.False(shown.Find<Button>("SettingsSaveButton").IsDefault);
-            Assert.False(shown.Find<Button>("ExceptionsSaveButton").IsDefault);
+            Assert.False(shown.Find<Button>("SettingsRevertButton").IsDefault);
             Assert.False(shown.Find<Button>("AddExceptionButton").IsDefault);
 
-            shown.Find<CheckBox>("FortigateEnabledBox").Focus();
-            PressEnter(shown.Window);
-            Settle(shown.Window);
+            // Each tab's strip item, then an input on the tab that Enter doesn't press
+            (SettingsTab Tab, string Item, string? Input)[] stops =
+            [
+                (SettingsTab.General, "TabGeneral", "IPv4PrefixBox"),
+                (SettingsTab.Feeds, "TabFeeds", "AbuseIpDbKeepDaysBox"),
+                (SettingsTab.Publishing, "TabPublishing", null),
+                (SettingsTab.Keys, "TabKeys", null),
+                (SettingsTab.Exceptions, "TabExceptions", "NoteBox"),
+            ];
+            foreach ((SettingsTab tab, string item, string? input) in stops)
+            {
+                SelectTab(shown, tab);
+                ListBoxItem tabItem = shown.Find<ListBoxItem>(item);
+                tabItem.Focus();
+                Settle(shown.Window);
+                Assert.True(tabItem.IsFocused, item);
+                PressEnter(shown.Window);
+                Settle(shown.Window);
+                Assert.Equal(tab, shown.Page.SelectedTab);
 
-            Assert.Equal(0, shown.Service.SaveSettingsCalls);
-            Assert.Equal(0, shown.Service.SaveExceptionsCalls);
-            Assert.Equal(AppText.ChangesNotSaved, shown.Page.SettingsStatusText);
+                if (input is not null)
+                {
+                    Control control = shown.Find<Control>(input);
+                    InputElement target = control is NumericUpDown number
+                        ? number.GetVisualDescendants().OfType<TextBox>().First()
+                        : control;
+                    target.Focus();
+                    Settle(shown.Window);
+                    Assert.True(target.IsFocused, input);
+                    PressEnter(shown.Window);
+                    Settle(shown.Window);
+                }
+
+                Assert.Equal(0, shown.Service.SaveSettingsCalls);
+                Assert.Equal(0, shown.Service.SaveExceptionsCalls);
+                Assert.Equal(AppText.ChangesNotSaved, shown.Page.SettingsStatusText);
+            }
         }
         finally
         {
@@ -554,6 +617,7 @@ public sealed class SettingsPageTests
         Shown shown = await ShowAsync();
         try
         {
+            SelectTab(shown, SettingsTab.Exceptions);
             Assert.True(shown.Find<TextBlock>("ExceptionsEmpty").IsVisible);
             double extentBefore = shown.Find<ScrollViewer>("SettingsScroll").Extent.Height;
             TextBox network = shown.Find<TextBox>("NetworkBox");
@@ -566,7 +630,7 @@ public sealed class SettingsPageTests
             Assert.Equal("", network.Text);
             Assert.Equal("203.0.113.7/32", Assert.Single(shown.Page.Exceptions.Rows).NetworkText);
             Assert.Equal(AppText.ExceptionAdded("203.0.113.7/32"), shown.Find<TextBlock>("FeedbackTextBlock").Text);
-            Assert.Equal(AppText.ChangesNotSaved, shown.Find<TextBlock>("ExceptionsStatus").Text);
+            Assert.Equal(AppText.ChangesNotSaved, shown.Find<TextBlock>("SettingsStatus").Text);
             Assert.Equal(extentBefore, shown.Find<ScrollViewer>("SettingsScroll").Extent.Height);
         }
         finally
@@ -581,6 +645,7 @@ public sealed class SettingsPageTests
         Shown shown = await ShowAsync();
         try
         {
+            SelectTab(shown, SettingsTab.Exceptions);
             shown.Find<TextBox>("NetworkBox").Focus();
             shown.Window.KeyTextInput("010.0.0.1");
             PressEnter(shown.Window);
@@ -608,6 +673,7 @@ public sealed class SettingsPageTests
         Shown shown = await ShowAsync(service);
         try
         {
+            SelectTab(shown, SettingsTab.Exceptions);
             Assert.Equal(2, shown.Find<ItemsControl>("ExceptionItems").ItemCount);
             Assert.False(shown.Find<TextBlock>("ExceptionsEmpty").IsVisible);
             Assert.Equal("2 exceptions", shown.Find<TextBlock>("ExceptionsCountText").Text);
@@ -662,8 +728,13 @@ public sealed class SettingsPageTests
             Settle(shown.Window);
 
             // Enter in a number box or on a check box neither adds the half-typed network nor touches its line
-            foreach (string name in new[] { "AbuseIpDbKeepDaysBox", "IPv6EnabledBox", "FortigateEnabledBox" })
+            foreach ((string name, SettingsTab tab) in new[]
+                     {
+                         ("AbuseIpDbKeepDaysBox", SettingsTab.Feeds), ("IPv6EnabledBox", SettingsTab.General),
+                         ("FortigateEnabledBox", SettingsTab.Feeds),
+                     })
             {
+                SelectTab(shown, tab);
                 Control control = shown.Find<Control>(name);
                 if (control is NumericUpDown number)
                     number.GetVisualDescendants().OfType<TextBox>().First().Focus();
@@ -679,6 +750,7 @@ public sealed class SettingsPageTests
             }
 
             // Enter in the note box adds the network in the other box
+            SelectTab(shown, SettingsTab.Exceptions);
             shown.Find<TextBox>("NoteBox").Focus();
             shown.Window.KeyTextInput("Head office");
             PressEnter(shown.Window);
@@ -709,7 +781,7 @@ public sealed class SettingsPageTests
             Assert.All(inputs, name => Assert.True(shown.Find<Control>(name).IsEffectivelyEnabled, name));
             shown.Page.Exceptions.NetworkText = "203.0.113.0/24";
 
-            Task save = shown.Page.SaveExceptionsCommand.ExecuteAsync(null);
+            Task save = shown.Page.SaveCommand.ExecuteAsync(null);
             Settle(shown.Window);
 
             Assert.True(shown.Page.IsWorking);
@@ -720,7 +792,7 @@ public sealed class SettingsPageTests
             Settle(shown.Window);
 
             Assert.All(inputs, name => Assert.True(shown.Find<Control>(name).IsEffectivelyEnabled, name));
-            Assert.Equal(AppText.ExceptionsSaved(1), shown.Page.ExceptionsStatusText);
+            Assert.Equal(AppText.ExceptionsSaved(1), shown.Page.SettingsStatusText);
         }
         finally
         {
@@ -728,6 +800,7 @@ public sealed class SettingsPageTests
         }
     }
 
+    // Each line is measured on its own tab; the save bar's line shows on every tab
     [AvaloniaFact]
     public async Task EveryStatusLineKeepsItsHeight()
     {
@@ -735,32 +808,130 @@ public sealed class SettingsPageTests
         Shown shown = await ShowAsync(ui: ui);
         try
         {
-            string[] lines = ["SettingsStatus", "KeysStatus", "FeedbackTextBlock", "ExceptionsStatus"];
-            double extentBefore = shown.Find<ScrollViewer>("SettingsScroll").Extent.Height;
-            foreach (string name in lines)
+            (string Name, SettingsTab Tab, double Height)[] lines =
+            [
+                ("SettingsStatus", SettingsTab.General, 32), ("KeysStatus", SettingsTab.Keys, 18),
+                ("FeedbackTextBlock", SettingsTab.Exceptions, 18), ("BlobQueueElsewhere", SettingsTab.Publishing, 18),
+            ];
+            ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
+            Dictionary<SettingsTab, double> extentsBefore = new();
+            foreach (SettingsTab tab in Enum.GetValues<SettingsTab>())
             {
-                TextBlock line = shown.Find<TextBlock>(name);
-                Assert.Equal("", line.Text);
-                Assert.Contains("placeholder", line.Classes);
-                Assert.Equal(18d, line.Bounds.Height);
+                SelectTab(shown, tab);
+                extentsBefore[tab] = page.Extent.Height;
             }
+
+            foreach ((string name, SettingsTab tab, double height) in lines)
+            {
+                SelectTab(shown, tab);
+                TextBlock line = shown.Find<TextBlock>(name);
+                Assert.True(name == "BlobQueueElsewhere" || line.Text is "", name);
+                Assert.Contains("placeholder", line.Classes);
+                Assert.Equal(height, line.Bounds.Height);
+            }
+
+            SelectTab(shown, SettingsTab.Publishing);
+            TextBlock queue = shown.Find<TextBlock>("BlobQueueElsewhere");
+            Assert.Equal(shown.Page.BlobQueueText, queue.Text);
+            Assert.Equal(shown.Page.BlobQueueText, ToolTip.GetTip(queue));
+
+            TextBlock readLinkNote = shown.Find<TextBlock>("BlobReadLinkNote");
+            TextBlock readLinkResult = shown.Find<TextBlock>("BlobReadLinkResult");
+            Assert.Equal("", readLinkResult.Text);
+            Assert.Contains("placeholder", readLinkResult.Classes);
+            Assert.Equal(32d, readLinkResult.Bounds.Height);
+            Assert.Equal((2, TextWrapping.Wrap, TextTrimming.CharacterEllipsis),
+                (readLinkResult.MaxLines, readLinkResult.TextWrapping, readLinkResult.TextTrimming));
+            Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(readLinkResult));
+            Border blobStatus = shown.Find<Border>("BlobStatus");
+            TextBlock blobTitle = shown.Find<TextBlock>("BlobResultTitle");
+            TextBlock blobDetail = shown.Find<TextBlock>("BlobResultDetail");
+            Button test = shown.Find<Button>("TestBlobLinkButton");
+            Assert.Contains("placeholder", readLinkNote.Classes);
+            Assert.Equal(32d, readLinkNote.Bounds.Height);
+            Assert.Equal((2, TextWrapping.Wrap, TextTrimming.CharacterEllipsis),
+                (readLinkNote.MaxLines, readLinkNote.TextWrapping, readLinkNote.TextTrimming));
+
+            // Never hidden or blank: with nothing done yet it shows the state that lasts
+            Assert.Contains("infobar", blobStatus.Classes);
+            Assert.DoesNotContain("placeholder", blobStatus.Classes);
+            Assert.Equal(80d, blobStatus.Bounds.Height);
+            Assert.Equal((shown.Page.BlobResultTitle, shown.Page.BlobResultDetail), (blobTitle.Text, blobDetail.Text));
+            Assert.True(blobTitle.Text is { Length: > 0 });
+            Assert.Equal(shown.Page.BlobResultDetail, ToolTip.GetTip(blobDetail));
+            Assert.Equal((2, TextWrapping.Wrap, TextTrimming.CharacterEllipsis),
+                (blobDetail.MaxLines, blobDetail.TextWrapping, blobDetail.TextTrimming));
+            Assert.Contains("body-strong", blobTitle.Classes);
+            Assert.Contains("small", blobDetail.Classes);
+            Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(blobTitle));
+            Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(blobDetail));
+            Assert.Equal(AppText.TestBlobLink, test.Content);
+            Assert.Equal((shown.Page.IsBlobResultSuccess, shown.Page.IsBlobResultWarning, shown.Page.IsBlobResultError),
+                (blobStatus.Classes.Contains("success"), blobStatus.Classes.Contains("warning"), blobStatus.Classes.Contains("error")));
 
             shown.Page.Settings.AbuseIpDbKeepDays = 60;
             shown.Page.Exceptions.NetworkText = "203.0.113.0/24";
             shown.Page.AddExceptionCommand.Execute(null);
             await shown.Page.ResetTokenCommand.ExecuteAsync(null);
-            Settle(shown.Window);
+            ui.BlobLinkAnswers.Enqueue("blob-upload-sentinel-0123456789");
+            shown.Blob.HasQueueElsewhere = true;
+            await shown.Page.SetBlobLinkCommand.ExecuteAsync(null);
+            // A read link save leaves the bar on the container's state, here a public one
+            shown.Blob.CurrentStatus = new BlobContainerStatus(BlobAccessState.Public, DateTimeOffset.UnixEpoch);
+            shown.Page.RefreshKeyTexts();
+            ui.ReadLinkAnswers.Enqueue("https://pmfacct.blob.core.windows.net/feeds?sv=2026-04-06&sr=c&sp=r&se=2099-01-01&sig=a");
+            await shown.Page.SetReadLinkCommand.ExecuteAsync(null);
+            shown.Blob.SameAsUploadLink = true;
+            shown.Page.RefreshKeyTexts();
+            SelectTab(shown, SettingsTab.Publishing);
 
-            foreach (string name in lines)
+            Assert.DoesNotContain("placeholder", readLinkNote.Classes);
+            Assert.Contains("critical", readLinkNote.Classes);
+            Assert.Equal(32d, readLinkNote.Bounds.Height);
+            Assert.True(readLinkNote.Text is { Length: > 0 });
+            Assert.Equal(readLinkNote.Text, ToolTip.GetTip(readLinkNote));
+            Assert.Equal("Container public", blobTitle.Text);
+            Assert.Contains("error", blobStatus.Classes);
+            Assert.DoesNotContain("success", blobStatus.Classes);
+            Assert.Equal(AppText.BlobReadLinkSavedLine, readLinkResult.Text);
+            Assert.Equal(AppText.BlobReadLinkSavedLine, ToolTip.GetTip(readLinkResult));
+            Assert.DoesNotContain("placeholder", readLinkResult.Classes);
+            Assert.DoesNotContain("critical", readLinkResult.Classes);
+            Assert.Equal(32d, readLinkResult.Bounds.Height);
+            Assert.Equal(80d, blobStatus.Bounds.Height);
+
+            // The Test button reads Testing while a test runs, and the bar says so in the info tone
+            shown.Blob.TestGate = new TaskCompletionSource();
+            TaskCompletionSource testGate = shown.Blob.TestGate;
+            Task run = shown.Page.TestBlobLinkCommand.ExecuteAsync(null);
+            Settle(shown.Window);
+            Assert.Equal(AppText.TestingBlobLink, test.Content);
+            Assert.Equal(AppText.BlobTesting, blobTitle.Text);
+            Assert.DoesNotContain("success", blobStatus.Classes);
+            Assert.DoesNotContain("warning", blobStatus.Classes);
+            Assert.DoesNotContain("error", blobStatus.Classes);
+            Assert.Equal(80d, blobStatus.Bounds.Height);
+            testGate.SetResult();
+            await run;
+            Settle(shown.Window);
+            Assert.Equal(AppText.TestBlobLink, test.Content);
+            Assert.Equal(80d, blobStatus.Bounds.Height);
+
+            foreach ((string name, SettingsTab tab, double height) in lines)
             {
+                SelectTab(shown, tab);
                 TextBlock line = shown.Find<TextBlock>(name);
                 Assert.True(line.Text is { Length: > 0 }, name);
                 Assert.DoesNotContain("placeholder", line.Classes);
-                Assert.Equal(18d, line.Bounds.Height);
+                Assert.Equal(height, line.Bounds.Height);
             }
 
             Assert.Equal(AppText.TokenSaved, shown.Find<TextBlock>("KeysStatus").Text);
-            Assert.Equal(extentBefore, shown.Find<ScrollViewer>("SettingsScroll").Extent.Height);
+            foreach (SettingsTab tab in Enum.GetValues<SettingsTab>())
+            {
+                SelectTab(shown, tab);
+                Assert.Equal(extentsBefore[tab], page.Extent.Height);
+            }
         }
         finally
         {
@@ -815,20 +986,343 @@ public sealed class SettingsPageTests
         }
     }
 
-    // ----- the frame -----
+    // ----- Blob Storage -----
 
     [AvaloniaFact]
-    public async Task ThePageFillsTheFrameAndOnlySettingsScrollScrolls()
+    public async Task TheBlobCardHoldsTheTestResultUnderTheTestRowAndItsButtonsFollowTheLink()
     {
         Shown shown = await ShowAsync();
         try
         {
-            ScrollViewer frame = shown.Find<ScrollViewer>("PageScroll");
+            SelectTab(shown, SettingsTab.Publishing);
+            Assert.Equal(AppText.NoBlobLinkStatus, shown.Find<TextBlock>("BlobLinkStatus").Text);
+            Assert.True(shown.Find<Button>("SetBlobLinkButton").IsEffectivelyEnabled);
+            Assert.False(shown.Find<Button>("RemoveBlobLinkButton").IsEffectivelyEnabled);
+            Assert.False(shown.Find<Button>("TestBlobLinkButton").IsEffectivelyEnabled);
+            Assert.Equal(AppText.SetBlobLink, shown.Find<Button>("SetBlobLinkButton").Content);
+            Assert.False(shown.Find<Button>("SetBlobLinkButton").IsDefault);
+
+            Border card = shown.Find<Border>("BlobCard");
+            Border status = shown.Find<Border>("BlobStatus");
+            Button test = shown.Find<Button>("TestBlobLinkButton");
+            Assert.Contains(card, status.GetVisualAncestors());
+            Assert.Contains(card, test.GetVisualAncestors());
+            Assert.True(BoundsIn(test, shown.Window).Bottom < BoundsIn(status, shown.Window).Top,
+                "The Test result is not under the Test row.");
+
+            shown.Blob.HasUploadLink = true;
+            shown.Page.RefreshKeyTexts();
+            Settle(shown.Window);
+
+            Assert.Equal(AppText.BlobLinkSavedStatus, shown.Find<TextBlock>("BlobLinkStatus").Text);
+            Assert.True(shown.Find<Button>("RemoveBlobLinkButton").IsEffectivelyEnabled);
+            Assert.True(shown.Find<Button>("TestBlobLinkButton").IsEffectivelyEnabled);
+        }
+        finally
+        {
+            shown.Window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheSavedReadLinkIsMonoTextWithItsButtonInTheBlobCardUnderTheResult()
+    {
+        Shown shown = await ShowAsync();
+        try
+        {
+            SelectTab(shown, SettingsTab.Publishing);
+            TextBlock text = shown.Find<TextBlock>("BlobReadLinkText");
+            Button button = shown.Find<Button>("SetReadLinkButton");
+            Border card = shown.Find<Border>("BlobCard");
+            Assert.Contains("mono", text.Classes);
+            Assert.Equal(Avalonia.Media.TextTrimming.CharacterEllipsis, text.TextTrimming);
+            Assert.Equal(AppText.NoReadLinkSaved, text.Text);
+            Assert.Equal(AppText.NoReadLinkSaved, ToolTip.GetTip(text));
+            Assert.Equal(AppText.BlobReadLinkName, AutomationProperties.GetName(text));
+            Assert.Equal(AppText.SetReadLink, button.Content);
+            Assert.Same(shown.Page.SetReadLinkCommand, button.Command);
+            Assert.Contains(card, text.GetVisualAncestors());
+            Assert.Contains(card, button.GetVisualAncestors());
+            Assert.True(BoundsIn(shown.Find<Border>("BlobStatus"), shown.Window).Bottom < BoundsIn(text, shown.Window).Top);
+            Assert.True(BoundsIn(card, shown.Window).Bottom < BoundsIn(shown.Find<Border>("RefreshAllCard"), shown.Window).Top);
+
+            string link = "https://pmfacct.blob.core.windows.net/feeds?sv=2026-04-06&sr=c&sp=r&se=2099-01-01&sig=a";
+            shown.Ui.ReadLinkAnswers.Enqueue(link);
+            await shown.Page.SetReadLinkCommand.ExecuteAsync(null);
+            Settle(shown.Window);
+            Assert.Equal(link, text.Text);
+            Assert.Equal(link, ToolTip.GetTip(text));
+            Assert.False(shown.Find<Button>("SettingsSaveButton").IsEffectivelyEnabled);
+        }
+        finally
+        {
+            shown.Window.Close();
+        }
+    }
+
+    // ----- the frame -----
+
+    // The frame drops its minimum while Settings shows, so only SettingsScroll scrolls, and only a tab taller than it
+    [AvaloniaFact]
+    public async Task OnEveryTabThePageFillsTheFrameAndKeepsClearOfTheScrollBar()
+    {
+        (SettingsTab Tab, string[] Names)[] edges =
+        [
+            (SettingsTab.General, ["SettingsCard", "UseDefaultButton", "IPv6PrefixBox"]),
+            (SettingsTab.Feeds, ["FeedsCard", "FeedTypesSection", "AbuseIpDbKeepDaysBox"]),
+            (SettingsTab.Publishing,
+                ["BlobCard", "RemoveBlobLinkButton", "BlobStatus", "SetReadLinkButton", "BlobReadLinkNote", "RefreshAllEveryHoursBox"]),
+            (SettingsTab.Keys, ["KeysCard", "RemoveAbuseKeyButton"]),
+            (SettingsTab.Exceptions, ["ExceptionsEditor", "AddExceptionButton", "ExceptionsListCard"]),
+        ];
+        foreach ((double width, double height) in new[] { (1280d, 880d), (960d, 600d) })
+        {
+            Shown shown = await ShowAsync(width: width, height: height);
+            try
+            {
+                ScrollViewer frame = shown.Find<ScrollViewer>("PageScroll");
+                ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
+                Border pageFrame = shown.Find<Border>("PageFrame");
+                Assert.Equal(0d, pageFrame.MinHeight);
+                foreach ((SettingsTab tab, string[] names) in edges)
+                {
+                    SelectTab(shown, tab);
+                    Assert.True(Math.Abs(frame.Extent.Height - frame.Viewport.Height) < 0.5,
+                        $"{width}x{height} {tab}: the frame is {frame.Extent.Height} px high in a {frame.Viewport.Height} px viewport.");
+                    foreach (string name in names)
+                    {
+                        Rect bounds = BoundsIn(shown.Find<Control>(name), page);
+                        Assert.True(bounds.Width > 0, $"{width}x{height} {tab}: {name} is not shown.");
+                        Assert.True(bounds.Right <= page.Viewport.Width - 16 + 0.5,
+                            $"{width}x{height} {tab}: {name} runs under the scroll bar.");
+                    }
+                }
+
+                Navigate(shown, "NavLookup");
+                Assert.Equal(598d, pageFrame.MinHeight);
+                Navigate(shown, "NavSettings");
+                Assert.Equal(0d, pageFrame.MinHeight);
+            }
+            finally
+            {
+                shown.Window.Close();
+            }
+        }
+    }
+
+    // ----- the tabs and the save bar -----
+
+    [AvaloniaFact]
+    public async Task EachTabShowsOnlyItsOwnPanelAndControls()
+    {
+        Shown shown = await ShowAsync();
+        try
+        {
+            ListBox strip = shown.Find<ListBox>("SettingsTabs");
+            Assert.Equal(SettingsTab.General, shown.Page.SelectedTab);
+            foreach ((SettingsTab tab, _, _) in Tabs)
+            {
+                SelectTab(shown, tab);
+                Assert.Equal((int)tab, strip.SelectedIndex);
+                Assert.True(strip.IsEffectivelyVisible, tab.ToString());
+                Assert.True(shown.Find<Border>("SettingsSaveBar").IsEffectivelyVisible, tab.ToString());
+                foreach ((SettingsTab other, string panel, string[] controls) in Tabs)
+                {
+                    bool own = other == tab;
+                    Assert.Equal(own, shown.Find<Control>(panel).IsVisible);
+                    foreach (string name in controls)
+                    {
+                        Control control = shown.Find<Control>(name);
+                        Assert.True(own == control.IsEffectivelyVisible, $"{tab}: {name}");
+                        if (own)
+                        {
+                            Assert.True(control.Bounds.Height > 0, $"{tab}: {name} has no height.");
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            shown.Window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheTabStripIsNamedAlwaysHasOneSelectedAndTheArrowKeysMoveIt()
+    {
+        Shown shown = await ShowAsync();
+        try
+        {
+            ListBox strip = shown.Find<ListBox>("SettingsTabs");
+            Assert.Contains("tabs", strip.Classes);
+            Assert.Equal(AppText.SettingsTabsName, AutomationProperties.GetName(strip));
+            Assert.Equal(SelectionMode.AlwaysSelected, strip.SelectionMode);
+            string[] labels =
+            [
+                AppText.SettingsTabGeneral, AppText.SettingsTabFeeds, AppText.SettingsTabPublishing, AppText.SettingsTabKeys,
+                AppText.SettingsTabExceptions,
+            ];
+            Assert.Equal(labels, strip.Items.Cast<ListBoxItem>().Select(item => item.Content as string).ToArray());
+            Assert.Equal(Enum.GetValues<SettingsTab>().Length, strip.ItemCount);
+
+            shown.Find<ListBoxItem>("TabGeneral").Focus();
+            Settle(shown.Window);
+            PressKey(shown.Window, Key.Right, PhysicalKey.ArrowRight);
+            Assert.Equal(SettingsTab.Feeds, shown.Page.SelectedTab);
+            Assert.True(shown.Find<Control>("FeedsPanel").IsVisible);
+            Assert.True(shown.Find<ListBoxItem>("TabFeeds").IsFocused);
+
+            PressKey(shown.Window, Key.Right, PhysicalKey.ArrowRight);
+            PressKey(shown.Window, Key.Right, PhysicalKey.ArrowRight);
+            Assert.Equal(SettingsTab.Keys, shown.Page.SelectedTab);
+            PressKey(shown.Window, Key.Left, PhysicalKey.ArrowLeft);
+            Assert.Equal(SettingsTab.Publishing, shown.Page.SelectedTab);
+            Assert.True(shown.Find<Control>("PublishingPanel").IsVisible);
+            Assert.Same(shown.Find<ListBoxItem>("TabPublishing"), strip.SelectedItem);
+
+            // A click on the selected item leaves it selected
+            Point centre = shown.Find<ListBoxItem>("TabPublishing")
+                .TranslatePoint(new Point(10, 10), shown.Window)!.Value;
+            shown.Window.MouseDown(centre, MouseButton.Left);
+            shown.Window.MouseUp(centre, MouseButton.Left);
+            Settle(shown.Window);
+            Assert.Equal(SettingsTab.Publishing, shown.Page.SelectedTab);
+            Assert.Equal((int)SettingsTab.Publishing, strip.SelectedIndex);
+        }
+        finally
+        {
+            shown.Window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ATabSwitchKeepsTheEditsAndTheLineAndMovesNoFocus()
+    {
+        Shown shown = await ShowAsync();
+        try
+        {
+            SelectTab(shown, SettingsTab.Feeds);
+            NumericUpDown keepDays = shown.Find<NumericUpDown>("AbuseIpDbKeepDaysBox");
+            keepDays.Value = 60;
+            SelectTab(shown, SettingsTab.Exceptions);
+            TextBox network = shown.Find<TextBox>("NetworkBox");
+            network.Focus();
+            shown.Window.KeyTextInput("203.0.113.0/24");
+            Settle(shown.Window);
+            TextBlock status = shown.Find<TextBlock>("SettingsStatus");
+            TextBlock mark = shown.Find<TextBlock>("NavSettingsMark");
+            ListBoxItem item = shown.Find<ListBoxItem>("TabExceptions");
+            item.Focus();
+            Settle(shown.Window);
+
+            foreach (SettingsTab tab in new[] { SettingsTab.General, SettingsTab.Keys, SettingsTab.Publishing, SettingsTab.Feeds })
+            {
+                SelectTab(shown, tab);
+                Assert.Same(item, shown.Window.FocusManager!.GetFocusedElement());
+                Assert.True(shown.Page.HasUnsavedChanges, tab.ToString());
+                Assert.Equal(AppText.ChangesNotSaved, status.Text);
+                Assert.DoesNotContain("placeholder", status.Classes);
+                Assert.DoesNotContain("placeholder", mark.Classes);
+                Assert.Equal(60, shown.Page.Settings.AbuseIpDbKeepDays);
+                Assert.Equal("203.0.113.0/24", network.Text);
+            }
+
+            Assert.Equal(60m, keepDays.Value);
+            Assert.Equal(0, shown.Service.SaveSettingsCalls);
+            Assert.Equal(0, shown.Service.SaveExceptionsCalls);
+        }
+        finally
+        {
+            shown.Page.RevertCommand.Execute(null);
+            shown.Window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EachTabOpensAtTheTopWhetherClickedOrSentTo()
+    {
+        Shown shown = await ShowAsync(width: 960, height: 600);
+        try
+        {
             ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
-            Assert.True(Math.Abs(frame.Extent.Height - frame.Viewport.Height) < 0.5,
-                $"The frame is {frame.Extent.Height} px high in a {frame.Viewport.Height} px viewport.");
-            Assert.True(page.Extent.Height > page.Viewport.Height, "The Settings page does not scroll.");
-            Assert.Equal(598d, shown.Find<Border>("PageFrame").MinHeight);
+            SelectTab(shown, SettingsTab.Feeds);
+            Assert.True(page.Extent.Height > page.Viewport.Height, "The Feeds tab doesn't scroll at 960x600.");
+
+            // Sent to the tab already selected, as Configure feeds' Open Settings does
+            page.Offset = new Vector(0, page.Extent.Height - page.Viewport.Height);
+            Settle(shown.Window);
+            Assert.True(page.Offset.Y > 0);
+            shown.Window.ShowSettingsPage(SettingsTab.Feeds);
+            Settle(shown.Window);
+            Assert.Equal(SettingsTab.Feeds, shown.Page.SelectedTab);
+            Assert.Equal(default, page.Offset);
+
+            // A click in the strip
+            page.Offset = new Vector(0, page.Extent.Height - page.Viewport.Height);
+            Settle(shown.Window);
+            Assert.True(page.Offset.Y > 0);
+            shown.Find<ListBox>("SettingsTabs").SelectedItem = shown.Find<ListBoxItem>("TabExceptions");
+            Settle(shown.Window);
+            Assert.Equal(SettingsTab.Exceptions, shown.Page.SelectedTab);
+            Assert.Equal(default, page.Offset);
+
+            // Sent to another tab from another page
+            SelectTab(shown, SettingsTab.Publishing);
+            page.Offset = new Vector(0, page.Extent.Height - page.Viewport.Height);
+            Settle(shown.Window);
+            Assert.True(page.Offset.Y > 0, "The Publishing tab doesn't scroll at 960x600.");
+            Navigate(shown, "NavLookup");
+            shown.Window.ShowSettingsPage(SettingsTab.Feeds);
+            Settle(shown.Window);
+            Assert.Equal(default, page.Offset);
+        }
+        finally
+        {
+            shown.Window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheSaveBarStaysInTheWindowOutsideTheScrollOnEveryTab()
+    {
+        Shown shown = await ShowAsync(width: 960, height: 600);
+        try
+        {
+            Border bar = shown.Find<Border>("SettingsSaveBar");
+            ScrollViewer page = shown.Find<ScrollViewer>("SettingsScroll");
+            TextBlock status = shown.Find<TextBlock>("SettingsStatus");
+            Assert.Contains("savebar", bar.Classes);
+            Assert.DoesNotContain(page, bar.GetVisualAncestors());
+            Assert.Contains(bar, status.GetVisualAncestors());
+            foreach (string name in new[] { "SettingsSaveButton", "SettingsRevertButton" })
+            {
+                Button button = shown.Find<Button>(name);
+                Assert.Contains(bar, button.GetVisualAncestors());
+                Assert.Equal(88d, button.MinWidth);
+                Assert.DoesNotContain("accent", button.Classes);
+                Assert.False(button.IsDefault, name);
+            }
+
+            Assert.Equal((32d, 2, TextWrapping.Wrap, TextTrimming.CharacterEllipsis),
+                (status.Height, status.MaxLines, status.TextWrapping, status.TextTrimming));
+            Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(status));
+
+            foreach (SettingsTab tab in Enum.GetValues<SettingsTab>())
+            {
+                SelectTab(shown, tab);
+                Assert.Equal(default, page.Offset);
+                Rect before = BoundsIn(bar, shown.Window);
+                Assert.True(before.Top >= 0 && before.Bottom <= shown.Window.Bounds.Height + 0.5
+                            && before.Right <= shown.Window.Bounds.Width + 0.5,
+                    $"{tab}: the bar at {before} is outside the {shown.Window.Bounds.Size} window.");
+                Assert.True(BoundsIn(page, shown.Window).Bottom <= before.Top + 0.5, $"{tab}: the panel runs under the bar.");
+                Assert.Equal(32d, status.Bounds.Height);
+
+                page.Offset = new Vector(0, Math.Max(0, page.Extent.Height - page.Viewport.Height));
+                Settle(shown.Window);
+                Assert.Equal(before, BoundsIn(bar, shown.Window));
+            }
         }
         finally
         {

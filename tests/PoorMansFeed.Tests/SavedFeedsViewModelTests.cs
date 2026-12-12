@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Time.Testing;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.History;
 using static PoorMansFeed.Tests.SavedFeedsTextTests;
 
@@ -30,6 +31,7 @@ public sealed class SavedFeedsViewModelTests
         Assert.All(Commands(vm), command => Assert.Equal(enabled, command.CanExecute(null)));
         Assert.Equal(enabled, vm.RetireCommand.CanExecute(row));
         Assert.Equal(enabled, vm.RemoveCommand.CanExecute(row));
+        Assert.Equal(enabled, vm.CopyLinksCommand.CanExecute(row));
     }
 
     private static HistoryRow Change(string key, string entry = "203.0.113.0/24", bool added = true,
@@ -42,10 +44,12 @@ public sealed class SavedFeedsViewModelTests
         new(state, rows, total ?? rows.Count, keys ?? rows.Select(row => row.FeedKey).Distinct().Order().ToList(),
             capped);
 
-    private async Task<SavedFeedsViewModel> ActiveAsync(params SavedFeed[] saved)
+    private async Task<SavedFeedsViewModel> ActiveAsync(params SavedFeed[] saved) => await ActiveAsync(null, saved);
+
+    private async Task<SavedFeedsViewModel> ActiveAsync(FakeBlobPublisher? blob, params SavedFeed[] saved)
     {
         _feeds.Saved = new SavedFeedsRead(true, saved);
-        SavedFeedsViewModel vm = Create();
+        SavedFeedsViewModel vm = new(_feeds, _ui, _gate, _time, blob: blob);
         await vm.ActivateAsync();
         return vm;
     }
@@ -523,6 +527,138 @@ public sealed class SavedFeedsViewModelTests
 
         Assert.Empty(_feeds.Retires);
         Assert.Equal("", vm.ActionText);
+    }
+
+    // ---- the upload after a retire ----
+
+    private static readonly BlobUploadOutcome UploadedTwo =
+        new(true, 2, 0, BlobUploadFailure.None, null, false, null, false, BlobLinkProblem.None);
+
+    private static readonly RetireResult Retired =
+        new(RetireFailure.None, "/exports", ["/exports/fortigate/AS64500_ipv4.txt", "/exports/modsecurity/AS64500_ipv4.txt"],
+            null, [], null);
+
+    private async Task<string> RetireLineWithoutUploadAsync()
+    {
+        _feeds.RetireResult = Retired;
+        using SavedFeedsViewModel plain = await ActiveAsync(Asn);
+        await plain.RetireCommand.ExecuteAsync(plain.Feeds[0]);
+        return plain.ActionText;
+    }
+
+    [Fact]
+    public async Task A_retire_uploads_its_files_with_no_hash_and_the_line_carries_the_outcome()
+    {
+        string line = await RetireLineWithoutUploadAsync();
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = hold };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+
+        Task press = vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal([new FeedUploadFile("/exports/fortigate/AS64500_ipv4.txt", null),
+                      new FeedUploadFile("/exports/modsecurity/AS64500_ipv4.txt", null)], blob.LastFiles);
+        Assert.Equal(AppText.WithUpload(line, AppText.BlobUploading), vm.ActionText);
+        Assert.True(vm.IsWorking);
+        Assert.True(_gate.IsPageWorking);
+        Assert.False(vm.RetireCommand.CanExecute(vm.Feeds[0]));
+        hold.SetResult();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(AppText.WithUpload(line, AppText.BlobUploadSentence(UploadedTwo)), vm.ActionText);
+        Assert.False(vm.IsActionWarning);
+        Assert.False(vm.IsWorking);
+    }
+
+    [Fact]
+    public async Task A_retire_shows_the_row_retired_before_its_upload_ends()
+    {
+        _feeds.RetireResult = Retired;
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = hold };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+        _feeds.Saved = new SavedFeedsRead(true, [Asn with { Retired = true }]);
+
+        Task press = vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(1, blob.UploadFilesCalls);
+        Assert.True(vm.Feeds[0].IsRetired);
+        hold.SetResult();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(vm.Feeds[0].IsRetired);
+    }
+
+    [Fact]
+    public async Task A_retire_with_no_upload_link_keeps_its_line()
+    {
+        string line = await RetireLineWithoutUploadAsync();
+        var blob = new FakeBlobPublisher { HasUploadLink = false, UploadFilesResult = UploadedTwo };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+
+        await vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.Equal(line, vm.ActionText);
+    }
+
+    [Fact]
+    public async Task A_failed_retire_uploads_nothing()
+    {
+        _feeds.RetireResult = Retired with { Failure = RetireFailure.WriteFailed };
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+
+        await vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(0, blob.UploadFilesCalls);
+        Assert.DoesNotContain("Blob Storage", vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task An_upload_failure_after_a_retire_turns_the_warning_on()
+    {
+        BlobUploadOutcome offline = new(true, 1, 0, BlobUploadFailure.Offline, null, false, null, false, BlobLinkProblem.None);
+        _feeds.RetireResult = Retired;
+        var blob = new FakeBlobPublisher { UploadFilesResult = offline };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+
+        await vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.EndsWith(AppText.BlobUploadSentence(offline), vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task A_retire_upload_stopped_by_the_close_says_so()
+    {
+        _feeds.RetireResult = Retired;
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = new TaskCompletionSource() };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+
+        Task press = vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+        await blob.StopAsync();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        BlobUploadOutcome stopped = new(true, 0, 0, BlobUploadFailure.Stopped, null, false, null, false, BlobLinkProblem.None);
+        Assert.EndsWith(AppText.BlobUploadSentence(stopped), vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task A_retire_upload_ended_by_the_pages_dispose_shows_nothing_more()
+    {
+        _feeds.RetireResult = Retired;
+        var blob = new FakeBlobPublisher { UploadFilesResult = UploadedTwo, UploadFilesGate = new TaskCompletionSource() };
+        SavedFeedsViewModel vm = await ActiveAsync(blob, Asn);
+
+        Task press = vm.RetireCommand.ExecuteAsync(vm.Feeds[0]);
+        string uploading = vm.ActionText;
+        vm.Dispose();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(blob.LastToken.IsCancellationRequested);
+        Assert.Equal(uploading, vm.ActionText);
     }
 
     // ---- rows and choices ----

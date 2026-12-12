@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.Time.Testing;
@@ -48,7 +49,7 @@ public sealed class FeedTypesSectionTests
         Settings = new UserSettings { WriteFortigateFeeds = true, WriteModSecurityLists = modSecurity },
     };
 
-    // The window as the app composes it, started, with the Settings page on show
+    // The window as the app composes it, started, with the Settings page on show at its Feeds tab
     private static async Task<Shown> ShowAsync(FakeIpInfoService? service = null, FakeUi? ui = null, TimeProvider? time = null)
     {
         service ??= WithDataset();
@@ -72,6 +73,8 @@ public sealed class FeedTypesSectionTests
         window.Show();
         var shown = new Shown { Window = window, Page = page, Service = service, Ui = ui };
         Navigate(shown, "NavSettings");
+        page.SelectedTab = SettingsTab.Feeds;
+        Settle(window);
         return shown;
     }
 
@@ -104,7 +107,7 @@ public sealed class FeedTypesSectionTests
         Shown shown = await ShowAsync();
         try
         {
-            StackPanel inputs = shown.Find<StackPanel>("SettingsInputs");
+            StackPanel inputs = shown.Find<StackPanel>("FeedsInputs");
             Assert.Same(shown.Section, inputs.Children[0]);
 
             Control block = shown.Find<CheckBox>("FortigateEnabledBox");
@@ -142,21 +145,36 @@ public sealed class FeedTypesSectionTests
         }
     }
 
+    // Hidden, not disabled: the defaults take no room until ModSecurity is ticked, and an untick keeps what was typed
     [AvaloniaFact]
-    public async Task TheModSecurityInputsAreOffUntilModSecurityIsTicked()
+    public async Task TheModSecurityDefaultsAreHiddenUntilModSecurityIsTicked()
     {
         Shown shown = await ShowAsync();
         try
         {
+            Border card = shown.Find<Border>("FeedsCard");
+            double unticked = card.Bounds.Height;
             Assert.False(shown.Page.Settings.WriteModSecurityLists);
-            Assert.All(ModSecurityInputs, name => Assert.False(shown.InSection<Control>(name).IsEffectivelyEnabled, name));
-            Assert.True(shown.InSection<TextBlock>("ModSecurityLocationWarning").IsEffectivelyEnabled);
+            Assert.All(ModSecurityInputs, name => Assert.False(shown.InSection<Control>(name).IsEffectivelyVisible, name));
+            Assert.False(shown.InSection<TextBlock>("ModSecurityLocationNote").IsEffectivelyVisible);
+            Assert.False(shown.InSection<TextBlock>("ModSecurityLocationWarning").IsEffectivelyVisible);
 
             shown.InSection<CheckBox>("WriteModSecurityListsBox").IsChecked = true;
             Settle(shown.Window);
 
             Assert.True(shown.Page.Settings.WriteModSecurityLists);
-            Assert.All(ModSecurityInputs, name => Assert.True(shown.InSection<Control>(name).IsEffectivelyEnabled, name));
+            Assert.True(card.Bounds.Height > unticked);
+            Assert.All(ModSecurityInputs, name =>
+            {
+                Control input = shown.InSection<Control>(name);
+                Assert.True(input.IsEffectivelyVisible, name);
+                Assert.True(input.IsEffectivelyEnabled, name);
+                Assert.True(input.Bounds.Height > 0, name);
+            });
+            TextBlock warning = shown.InSection<TextBlock>("ModSecurityLocationWarning");
+            Assert.True(warning.IsEffectivelyVisible);
+            Assert.Equal(AppText.ModSecurityLocationWarningShort, warning.Text);
+            Assert.Equal(AppText.ModSecurityLocationWarning, ToolTip.GetTip(warning) as string);
 
             TextBox location = shown.InSection<TextBox>("ModSecurityLocationBox");
             location.Focus();
@@ -165,19 +183,26 @@ public sealed class FeedTypesSectionTests
             firstId.Value = 20_000;
             RadioButton deny = shown.InSection<RadioButton>("ModSecurityDenyButton");
             deny.IsChecked = true;
+            Settle(shown.Window);
+            double ticked = card.Bounds.Height;
             shown.InSection<CheckBox>("WriteModSecurityListsBox").IsChecked = false;
             Settle(shown.Window);
 
-            Assert.All(ModSecurityInputs, name => Assert.False(shown.InSection<Control>(name).IsEffectivelyEnabled, name));
+            Assert.All(ModSecurityInputs, name => Assert.False(shown.InSection<Control>(name).IsEffectivelyVisible, name));
+            Assert.Equal(unticked, card.Bounds.Height);
             Assert.Equal("/srv/lists", location.Text);
             Assert.Equal(20_000m, firstId.Value);
             Assert.True(deny.IsChecked);
             Assert.Equal("/srv/lists", shown.Page.Settings.ModSecurityLocation);
             Assert.True(shown.Page.Settings.IsDeny);
+
+            shown.InSection<CheckBox>("WriteModSecurityListsBox").IsChecked = true;
+            Settle(shown.Window);
+            Assert.Equal(ticked, card.Bounds.Height);
         }
         finally
         {
-            shown.Page.RevertSettingsCommand.Execute(null);
+            shown.Page.RevertCommand.Execute(null);
             shown.Window.Close();
         }
     }
@@ -220,7 +245,7 @@ public sealed class FeedTypesSectionTests
         }
         finally
         {
-            shown.Page.RevertSettingsCommand.Execute(null);
+            shown.Page.RevertCommand.Execute(null);
             shown.Window.Close();
         }
     }
@@ -237,7 +262,9 @@ public sealed class FeedTypesSectionTests
             ScrollViewer scroll = shown.Find<ScrollViewer>("SettingsScroll");
             double height = note.Bounds.Height;
             double extent = scroll.Extent.Height;
-            Assert.True(height > 0);
+            Assert.Equal(32, height);
+            Assert.Equal(2, note.MaxLines);
+            Assert.Equal(TextWrapping.Wrap, note.TextWrapping);
 
             (string Location, bool Critical, bool Caution, bool Empty)[] states =
             [
@@ -258,20 +285,20 @@ public sealed class FeedTypesSectionTests
                 Assert.Equal(caution, note.Classes.Contains("caution"));
                 Assert.Equal(empty, note.Classes.Contains("placeholder"));
                 Assert.Equal(empty, string.IsNullOrEmpty(note.Text));
+                Assert.Equal(note.Text, ToolTip.GetTip(note) as string);
             }
 
-            // Unticked, a passed expiry is still named but shown without a tone
+            // Unticked, the note hides with the block, and a passed expiry keeps its text but loses its tone
             shown.InSection<CheckBox>("WriteModSecurityListsBox").IsChecked = false;
             Settle(shown.Window);
+            Assert.False(note.IsEffectivelyVisible);
             Assert.DoesNotContain("critical", note.Classes);
             Assert.DoesNotContain("caution", note.Classes);
             Assert.DoesNotContain("placeholder", note.Classes);
-            Assert.Equal(height, note.Bounds.Height);
-            Assert.Equal(extent, scroll.Extent.Height);
         }
         finally
         {
-            shown.Page.RevertSettingsCommand.Execute(null);
+            shown.Page.RevertCommand.Execute(null);
             shown.Window.Close();
         }
     }
@@ -307,7 +334,7 @@ public sealed class FeedTypesSectionTests
         }
         finally
         {
-            shown.Page.RevertSettingsCommand.Execute(null);
+            shown.Page.RevertCommand.Execute(null);
             shown.Window.Close();
         }
     }
@@ -329,7 +356,7 @@ public sealed class FeedTypesSectionTests
         }
         finally
         {
-            shown.Page.RevertSettingsCommand.Execute(null);
+            shown.Page.RevertCommand.Execute(null);
             shown.Window.Close();
         }
     }
@@ -374,7 +401,7 @@ public sealed class FeedTypesSectionTests
         }
         finally
         {
-            shown.Page.RevertSettingsCommand.Execute(null);
+            shown.Page.RevertCommand.Execute(null);
             shown.Window.Close();
         }
     }
@@ -432,7 +459,7 @@ public sealed class FeedTypesSectionTests
         {
             if (!closed)
             {
-                shown.Page.RevertSettingsCommand.Execute(null);
+                shown.Page.RevertCommand.Execute(null);
                 shown.Window.Close();
             }
         }

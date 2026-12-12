@@ -361,7 +361,8 @@ public sealed class SavedFeedsTextTests
                      + "or network, narrow it by feed and period, or delete it with Clear history. Refresh all, on "
                      + "the Saved feeds page, brings every saved feed up to date: it updates the IPinfo dataset when a "
                      + "new one is out, checks the cloud sources and the AbuseIPDB blacklist, then writes each feed "
-                     + "whose entries changed. With Refresh all while the app is open ticked in Settings, it also runs "
+                     + "whose entries changed. With Refresh all while the app is open ticked " + AppText.OnPublishingTab
+                     + ", it also runs "
                      + "on its own at the interval you choose. On a Mac, the keychain can ask once for access after a "
                      + "new version; choose Always Allow, or a refresh on its own waits for your answer.",
                      AppText.HelpSavedFeedsText);

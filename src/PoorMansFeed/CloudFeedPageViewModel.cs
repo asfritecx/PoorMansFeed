@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudFeeds;
 
 namespace PoorMansFeed;
@@ -17,6 +18,7 @@ public abstract class CloudFeedPageViewModel : ObservableObject, IDisposable
     private readonly IUiServices _ui;
     private readonly IWorkGate _gate;
     private readonly IUnsavedSettings? _unsaved;
+    private readonly IBlobPublisher? _blob;
     private readonly string _defaultExportFolder;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ModSecurityRulesPress _rulesPress;
@@ -41,8 +43,9 @@ public abstract class CloudFeedPageViewModel : ObservableObject, IDisposable
 
     protected CloudFeedPageViewModel(ICloudFeedService feeds, IIpInfoService ipinfo, IUiServices ui,
                                      string? defaultExportFolder, string initialEmptyText, IWorkGate gate,
-                                     IUnsavedSettings? unsaved)
+                                     IUnsavedSettings? unsaved, IBlobPublisher? blob = null)
     {
+        _blob = blob;
         _feeds = feeds ?? throw new ArgumentNullException(nameof(feeds));
         _ipinfo = ipinfo ?? throw new ArgumentNullException(nameof(ipinfo));
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
@@ -531,7 +534,10 @@ public abstract class CloudFeedPageViewModel : ObservableObject, IDisposable
                     if (ReferenceEquals(_check, check))
                         _writtenTicks = TickedSet(ticked);
                 }
-                ActionText = WriteMessage(written, unsaved);
+                string line = WriteMessage(written, unsaved);
+                ActionText = line;
+                if (written.Failure == CloudFeedWriteFailure.None)
+                    await UploadAfterWriteAsync(line, written.FeedChanges);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -547,6 +553,24 @@ public abstract class CloudFeedPageViewModel : ObservableObject, IDisposable
             if (!_disposed)
                 IsWorking = false;
         }
+    }
+
+    // Its own catch, so nothing from the upload reaches the write's, which would call the written feed failed
+    private async Task UploadAfterWriteAsync(string line, IReadOnlyList<FeedFileChange>? changes)
+    {
+        BlobUploadOutcome? upload;
+        try
+        {
+            upload = await PageUpload.RunAsync(_blob, PageUpload.WrittenFiles(changes),
+                () => ActionText = AppText.WithUpload(line, AppText.BlobUploading), _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (!_disposed)
+            ActionText = AppText.WithUpload(line, upload is null ? null : AppText.BlobUploadSentence(upload));
     }
 
     // The ranges' statuses were found in the dataset of the check, so a newer dataset needs a new check
@@ -605,7 +629,7 @@ public abstract class CloudFeedPageViewModel : ObservableObject, IDisposable
         }
 
         if (choice == ConfigureFeedsChoice.OpenSettings && !_disposed)
-            _ui.ShowSettingsPage();
+            _ui.ShowSettingsPage(SettingsTab.Feeds);
     }
 
     private async Task OpenFolderAsync()

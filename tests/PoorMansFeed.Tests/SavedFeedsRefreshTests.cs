@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.Extensions.Time.Testing;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.History;
 using static PoorMansFeed.Tests.SavedFeedsTextTests;
 
@@ -185,6 +186,7 @@ public sealed class SavedFeedsRefreshTests : IDisposable
     [InlineData(RefreshStep.Sources, "Checking the cloud sources\u2026")]
     [InlineData(RefreshStep.AbuseIpDb, "Checking the AbuseIPDB blacklist\u2026")]
     [InlineData(RefreshStep.Feeds, "Refreshing saved feeds: 2 of 1,500\u2026")]
+    [InlineData(RefreshStep.Uploading, "Uploading the saved feeds to Blob Storage\u2026")]
     [InlineData(RefreshStep.Saving, "Saving the refreshed feeds\u2026")]
     public void Each_step_shows_its_progress_line(RefreshStep step, string expected)
     {
@@ -610,6 +612,73 @@ public sealed class SavedFeedsRefreshTests : IDisposable
         await vm.ActivateAsync();
 
         Assert.Equal(AppText.SavedFeedLastRefresh(Refreshed), vm.Feeds[0].LastRefreshText);
+    }
+
+    // ---- Refresh all's upload in the Refreshed cell ----
+
+    private static readonly BlobUploadOutcome UploadedTwo =
+        new(true, 2, 0, BlobUploadFailure.None, null, false, null, false, BlobLinkProblem.None);
+
+    private static readonly BlobUploadOutcome Offline =
+        new(true, 0, 0, BlobUploadFailure.Offline, null, false, null, false, BlobLinkProblem.None);
+
+    [Fact]
+    public void The_cell_tip_and_tone_carry_the_upload()
+    {
+        SavedFeed feed = Feed("AS1", FeedKind.Asn, refreshed: Refreshed);
+        FeedRefreshResult result = Result("AS1", FeedRefreshOutcome.Changed, added: 4);
+        SavedFeedRow plain = SavedFeedRow.From(feed, result);
+
+        SavedFeedRow uploaded = SavedFeedRow.From(feed, result, upload: UploadedTwo);
+        Assert.Equal("Changed +4 \u22120" + Dot + "Uploaded", uploaded.LastRefreshText);
+        Assert.Equal(plain.LastRefreshTip + Dot + AppText.BlobUploadSentence(UploadedTwo), uploaded.LastRefreshTip);
+        Assert.False(uploaded.IsRefreshWarning);
+        Assert.Contains(AppText.BlobUploadSentence(UploadedTwo), uploaded.AccessibleText);
+
+        SavedFeedRow failed = SavedFeedRow.From(feed, result, upload: Offline);
+        Assert.Equal("Changed +4 \u22120" + Dot + "Upload failed", failed.LastRefreshText);
+        Assert.True(failed.IsRefreshWarning);
+
+        SavedFeedRow notSet = SavedFeedRow.From(feed, result, upload: BlobUploadOutcome.NotSet);
+        Assert.Equal(plain.LastRefreshText, notSet.LastRefreshText);
+        Assert.Equal(plain.LastRefreshTip, notSet.LastRefreshTip);
+        Assert.False(notSet.IsRefreshWarning);
+    }
+
+    [Fact]
+    public void WithAsName_keeps_the_upload()
+    {
+        SavedFeed feed = Feed("AS1", FeedKind.Asn, refreshed: Refreshed);
+        SavedFeedRow row = SavedFeedRow.From(feed, Result("AS1", FeedRefreshOutcome.Unchanged), upload: Offline)
+            .WithAsName("Example Net");
+
+        Assert.Equal("Unchanged" + Dot + "Upload failed", row.LastRefreshText);
+        Assert.EndsWith(AppText.BlobUploadSentence(Offline), row.LastRefreshTip);
+        Assert.True(row.IsRefreshWarning);
+    }
+
+    [Fact]
+    public async Task Each_row_takes_its_own_upload_and_drops_it_with_the_result_when_the_feed_changed()
+    {
+        SavedFeed feed = Feed("AS1", FeedKind.Asn, refreshed: Refreshed);
+        SavedFeed other = Feed("AS2", FeedKind.Asn, refreshed: Refreshed);
+        _feeds.Saved = new SavedFeedsRead(true, [feed, other]);
+        using SavedFeedsViewModel vm = Create();
+        await vm.ActivateAsync();
+        vm.RefreshAllCommand.Execute(null);
+        await FinishAsync(vm, Run([Result("AS1", FeedRefreshOutcome.Changed, added: 4), Result("AS2", FeedRefreshOutcome.Unchanged)])
+            with { Uploads = new Dictionary<string, BlobUploadOutcome> { ["as1"] = Offline } });
+
+        Assert.Equal("Changed +4 \u22120" + Dot + "Upload failed", vm.Feeds[0].LastRefreshText);
+        Assert.True(vm.Feeds[0].IsRefreshWarning);
+        Assert.Equal("Unchanged", vm.Feeds[1].LastRefreshText);
+
+        _feeds.Saved = new SavedFeedsRead(true, [feed with { LastWriteUtc = feed.LastWriteUtc.AddMinutes(5) }, other]);
+        await vm.ActivateAsync();
+
+        Assert.Equal(AppText.SavedFeedLastRefresh(Refreshed), vm.Feeds[0].LastRefreshText);
+        Assert.False(vm.Feeds[0].IsRefreshWarning);
+        Assert.DoesNotContain("Blob Storage", vm.Feeds[0].LastRefreshTip);
     }
 
     // ---- the rows ----

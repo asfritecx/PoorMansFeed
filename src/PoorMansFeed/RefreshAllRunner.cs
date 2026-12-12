@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed;
 
@@ -16,6 +17,8 @@ public sealed class RefreshAllRunner : ICloseParticipant, IDisposable
 {
     private static readonly IReadOnlyDictionary<string, FeedRefreshResult> NoResults =
         new Dictionary<string, FeedRefreshResult>(StringComparer.OrdinalIgnoreCase).AsReadOnly();
+    private static readonly IReadOnlyDictionary<string, BlobUploadOutcome> NoUploads =
+        new Dictionary<string, BlobUploadOutcome>(StringComparer.OrdinalIgnoreCase).AsReadOnly();
 
     private readonly IFeedRefresher? _refresher;
     private readonly WorkGate _gate;
@@ -47,6 +50,10 @@ public sealed class RefreshAllRunner : ICloseParticipant, IDisposable
 
     /// <summary>The last finished run's feeds, keys ignoring case; empty before one.</summary>
     public IReadOnlyDictionary<string, FeedRefreshResult> LastResults { get; private set; } = NoResults;
+
+    /// <summary>The last finished run's uploads, keys ignoring case; empty when it ran no upload pass, or when the
+    /// caller cancelled the pass or it failed.</summary>
+    public IReadOnlyDictionary<string, BlobUploadOutcome> LastUploads { get; private set; } = NoUploads;
 
     public RefreshRunResult? LastRun { get; private set; }
 
@@ -117,9 +124,13 @@ public sealed class RefreshAllRunner : ICloseParticipant, IDisposable
             var results = new Dictionary<string, FeedRefreshResult>(StringComparer.OrdinalIgnoreCase);
             foreach (FeedRefreshResult feed in result.Feeds)
                 results[feed.Key] = feed;
+            IReadOnlyDictionary<string, BlobUploadOutcome> uploads = result.Uploads is { } map
+                ? new Dictionary<string, BlobUploadOutcome>(map, StringComparer.OrdinalIgnoreCase).AsReadOnly()
+                : NoUploads;
             LastRun = result;
             LastRunTrigger = trigger;
             LastResults = results.AsReadOnly();
+            LastUploads = uploads;
         }
         catch (Exception ex)
         {

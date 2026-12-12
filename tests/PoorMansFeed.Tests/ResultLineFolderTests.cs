@@ -116,10 +116,10 @@ public sealed class ResultLineFolderTests
     {
         AbuseFeedWriteResult noType = new(AbuseFeedWriteFailure.NoFeedType, [], 0, 0, 0, 0, []);
 
-        Assert.Equal("Nothing was written" + Dash + "no feed type is ticked in Settings",
+        Assert.Equal("Nothing was written" + Dash + "no feed type is ticked on the Feeds tab of Settings",
             AppText.AbuseFeedWriteFailureLine(noType, 30, ipv6Enabled: true));
-        Assert.Equal("Nothing was written" + Dash + "no feed type is ticked in Settings" + AppText.UnsavedSettingsNote,
+        Assert.Equal("Nothing was written" + Dash + "no feed type is ticked on the Feeds tab of Settings" + AppText.UnsavedSettingsNote,
             AppText.AbuseFeedWriteFailureLine(noType, 30, ipv6Enabled: true, unsaved: true));
-        Assert.Equal(Dash + "no feed was written, because no feed type is ticked in Settings", AppText.ExportNoFeedType);
+        Assert.Equal(Dash + "no feed was written, because no feed type is ticked on the Feeds tab of Settings", AppText.ExportNoFeedType);
     }
 }

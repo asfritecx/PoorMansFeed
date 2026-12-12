@@ -37,6 +37,10 @@ public sealed class KeychainSecretStoreTests
         Assert.Equal("config-key", KeychainSecretStore.ConfigKeyAccountName);
         Assert.NotEqual(KeychainSecretStore.AccountName, KeychainSecretStore.ConfigKeyAccountName);
         Assert.NotEqual(KeychainSecretStore.AbuseIpDbAccountName, KeychainSecretStore.ConfigKeyAccountName);
+        Assert.Equal("blob-upload-link", KeychainSecretStore.BlobUploadLinkAccountName);
+        Assert.NotEqual(KeychainSecretStore.AccountName, KeychainSecretStore.BlobUploadLinkAccountName);
+        Assert.NotEqual(KeychainSecretStore.AbuseIpDbAccountName, KeychainSecretStore.BlobUploadLinkAccountName);
+        Assert.NotEqual(KeychainSecretStore.ConfigKeyAccountName, KeychainSecretStore.BlobUploadLinkAccountName);
     }
 
     [Fact]

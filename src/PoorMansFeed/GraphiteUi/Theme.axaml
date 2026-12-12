@@ -283,6 +283,46 @@
           <Setter Property="IsVisible" Value="False" />
         </Style>
       </ControlTheme>
+
+      <!-- A tab's weight never changes, so selecting one moves no label along the strip. Disabled, the selected tab
+           drops its underline, as the nav drops its bar: blue marks only a live selection. -->
+      <ControlTheme x:Key="GraphiteTabItemTheme" TargetType="ListBoxItem">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource GraphiteTextSecondaryBrush}" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="Padding" Value="16,0" />
+        <Setter Property="CornerRadius" Value="4,4,0,0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+          <ControlTemplate>
+            <Panel>
+              <ContentPresenter Name="PART_ContentPresenter"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Padding="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+              <Border Name="PART_Indicator" Height="2" VerticalAlignment="Bottom" IsVisible="False"
+                      Background="{DynamicResource GraphiteAccentFillBrush}" />
+            </Panel>
+          </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pointerover">
+          <Setter Property="Background" Value="{DynamicResource GraphiteSelectionNavBrush}" />
+        </Style>
+        <Style Selector="^:selected">
+          <Setter Property="Foreground" Value="{DynamicResource GraphiteTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="^:selected /template/ Border#PART_Indicator">
+          <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="^:disabled /template/ Border#PART_Indicator">
+          <Setter Property="IsVisible" Value="False" />
+        </Style>
+      </ControlTheme>
     </ResourceDictionary>
   </Styles.Resources>
 
@@ -319,6 +359,29 @@
         <StackPanel Spacing="2" />
       </ItemsPanelTemplate>
     </Setter>
+  </Style>
+
+  <!-- A page's tab strip: the row panel is set here, so a page writes only Classes="tabs" -->
+  <Style Selector="ListBox.tabs">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GraphiteStrokeDividerBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ItemContainerTheme" Value="{StaticResource GraphiteTabItemTheme}" />
+    <Setter Property="ItemsPanel">
+      <ItemsPanelTemplate>
+        <StackPanel Orientation="Horizontal" Spacing="4" />
+      </ItemsPanelTemplate>
+    </Setter>
+  </Style>
+
+  <!-- The bar at a page's foot: 12 above and below a 36 button, 32 at the sides to line up with the page -->
+  <Style Selector="Border.savebar">
+    <Setter Property="Background" Value="{DynamicResource GraphiteBgSolidBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GraphiteStrokeDividerBrush}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="32,12" />
   </Style>
 
   <!-- Type ramp: Graphite's Title 28/36, Subtitle 20/28, Body Strong 14, Body 14 (Fluent's default), Caption 12. The

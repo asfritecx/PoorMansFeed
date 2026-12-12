@@ -602,7 +602,7 @@ public sealed class AbuseIpDbPageTextTests
         Assert.Contains("FortiOS 7.4.4", on);
         Assert.Contains("262,144", off);
         const string start = "Write a threat feed of the addresses listed in the days before the last download, "
-            + "as many days as Settings sets.";
+            + "as many days as set " + AppText.OnFeedsTab + ".";
         Assert.StartsWith(start + " From FortiOS 7.4.4", on);
         Assert.StartsWith(start + " With IPv6 off, an existing IPv6 feed file is emptied. From FortiOS 7.4.4", off);
     }
@@ -719,12 +719,13 @@ public sealed class AbuseIpDbPageTextTests
     }
 
     [Fact]
-    public void TheKeepDaysCaptionNamesTheHorizonFromTheConstant()
+    public void TheKeepDaysCaptionIsOneLineAndHelpNamesTheHorizonFromTheConstant()
     {
         Assert.Equal(365, AbuseIpDbLimits.MaxKeepDays);
-        Assert.Equal("An address stays in the AbuseIPDB feed while it was listed within this many days of the last download. "
-            + "Each address is kept in the list for 365 days after it was last listed, so raising the number later brings "
-            + "back addresses it had left out.", AppText.AbuseIpDbKeepDaysCaption);
+        Assert.Equal("Addresses listed within this many days of the last download stay in the feed",
+            AppText.AbuseIpDbKeepDaysCaption);
+        Assert.Contains("Each address is kept in the list for 365 days after it was last listed, so raising the days later "
+            + "brings back addresses the feed had left out.", AppText.HelpAbuseText());
     }
 
     [Fact]
@@ -740,7 +741,10 @@ public sealed class AbuseIpDbPageTextTests
             + "Right-click an offending network to open its ASN on ipinfo.io, or a new address to open it on ipinfo.io "
             + "or AbuseIPDB's website. "
             + "Write feed writes a threat feed of the addresses listed in the days "
-            + "before the last download, as many days as Settings sets, leaving out the networks under Exceptions. "
+            + "before the last download, as many days as set " + AppText.OnFeedsTab + ", leaving out the networks listed "
+            + AppText.OnExceptionsTab + ". "
+            + "Each address is kept in the list for 365 days after it was last listed, so raising the days later "
+            + "brings back addresses the feed had left out. "
             + "With IPv6 off, the download asks for IPv4 addresses only, and an existing IPv6 feed file is emptied.", help);
         Assert.Contains("Retire feed rewrites the feed files with no addresses until the next Write feed, so a FortiGate or "
             + "ModSecurity server that "

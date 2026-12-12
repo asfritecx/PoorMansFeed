@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.Config;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.History;
@@ -66,10 +67,16 @@ public sealed class IpInfoService : IIpInfoService
         _database = new IpDatabase(paths.DatabasePath);
         AbuseAccounting = new ConfigAccounting(this);
         Records = new FeedRecords(paths, time, new ConfigSavedFeeds(this));
+        BlobUploads = new ConfigBlobUploads(this);
     }
 
     /// <summary>The AbuseIPDB download accounting in config.db. Before a launch succeeds, Current is Empty and every write fails.</summary>
     internal IAbuseAccounting AbuseAccounting { get; }
+
+    /// <summary>
+    /// The Blob Storage upload record in config.db. Before a launch succeeds it reads Empty and every change fails.
+    /// </summary>
+    internal IBlobUploadRecords BlobUploads { get; }
 
     /// <summary>The open config store, for tests that make a save fail through its BeforeCommit.</summary>
     internal ConfigStore? Config => _config;
@@ -1254,6 +1261,20 @@ public sealed class IpInfoService : IIpInfoService
         {
             ArgumentNullException.ThrowIfNull(rateLimit);
             return owner._config?.TryRecordAnswer(rateLimit, answeredAt, countDownload) ?? false;
+        }
+    }
+
+    /// <summary>Made before start-up like the accounting: every write fails until a launch opens config.db.</summary>
+    private sealed class ConfigBlobUploads(IpInfoService owner) : IBlobUploadRecords
+    {
+        public BlobUploadRecord Read() => owner._config?.BlobUploads ?? BlobUploadRecord.Empty;
+
+        public BlobRecordFailure Change(Func<BlobUploadRecord, BlobUploadRecord> change)
+        {
+            ArgumentNullException.ThrowIfNull(change);
+            // Under the save gate, so Start fresh can't swap the store out between the read and the write
+            lock (owner._saveGate)
+                return owner._config?.ChangeBlobUploads(change) ?? BlobRecordFailure.StorageError;
         }
     }
 

@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:PoorMansFeed"
+        x:Class="PoorMansFeed.ReadLinkDialog"
+        Title="{x:Static local:AppText.ReadLinkDialogTitle}"
+        Width="480"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="24" RowSpacing="16">
+    <TextBlock x:Name="TitleText" Classes="subtitle" Text="{x:Static local:AppText.ReadLinkDialogTitle}" />
+    <TextBlock x:Name="BodyText" Grid.Row="1" TextWrapping="Wrap" LineHeight="22"
+               Text="{x:Static local:AppText.ReadLinkDialogBody}" />
+    <StackPanel Grid.Row="2" Spacing="8">
+      <!-- A setting, not a secret, so the box shows the link plainly -->
+      <TextBox x:Name="ReadLinkBox" Classes="mono" MaxLength="4096"
+               PlaceholderText="{x:Static local:AppText.BlobReadLinkPlaceholder}"
+               AutomationProperties.Name="{x:Static local:AppText.BlobReadLinkName}" />
+      <!-- Two lines at most, so the dialog keeps its height as the note changes; the tooltip holds the whole text -->
+      <TextBlock x:Name="ReadLinkNote" Classes="small secondary" Height="32" MaxLines="2" TextWrapping="Wrap"
+                 TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+    <!-- Enter saves only while Save is enabled: a changed link the rule refuses turns it off -->
+    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CancelButton" Content="{x:Static local:AppText.Cancel}" MinWidth="88" IsCancel="True" Click="CancelClicked" />
+      <Button x:Name="SaveButton" Content="{x:Static local:AppText.ReadLinkDialogSave}" MinWidth="88" IsDefault="True"
+              Click="SaveClicked" />
+    </StackPanel>
+  </Grid>
+</Window>

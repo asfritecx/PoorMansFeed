@@ -33,6 +33,10 @@ public sealed class AppPathsTests
         Assert.Equal(Path.Combine(temp.Path, "config_key"), paths.ConfigKeyPath);
         Assert.NotEqual(paths.TokenPath, paths.ConfigKeyPath);
         Assert.NotEqual(paths.AbuseIpDbKeyPath, paths.ConfigKeyPath);
+        Assert.Equal(Path.Combine(temp.Path, "blob_upload_link"), paths.BlobUploadLinkPath);
+        Assert.NotEqual(paths.TokenPath, paths.BlobUploadLinkPath);
+        Assert.NotEqual(paths.AbuseIpDbKeyPath, paths.BlobUploadLinkPath);
+        Assert.NotEqual(paths.ConfigKeyPath, paths.BlobUploadLinkPath);
         Assert.Equal(".migrated", AppPaths.MigratedSuffix);
         Assert.Equal(Path.Combine(temp.Path, "azure_service_tags.json"), paths.AzureServiceTagsPath);
         Assert.Equal(Path.Combine(temp.Path, "azure_service_tags.source.json"), paths.AzureServiceTagsSourcePath);

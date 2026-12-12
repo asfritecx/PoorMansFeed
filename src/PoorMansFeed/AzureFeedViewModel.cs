@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using PoorMansFeed.Core;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.Azure;
 using PoorMansFeed.Core.CloudFeeds;
 
@@ -33,8 +34,9 @@ public sealed class AzureFeedViewModel : CloudFeedPageViewModel
     private IReadOnlyList<AzureTagOption> _regions = [];
 
     public AzureFeedViewModel(IAzureFeedService feeds, IIpInfoService ipinfo, IUiServices ui, TimeProvider time,
-                              IWorkGate gate, string? defaultExportFolder = null, IUnsavedSettings? unsaved = null)
-        : base(feeds, ipinfo, ui, defaultExportFolder, AppText.AzureLoading, gate, unsaved)
+                              IWorkGate gate, string? defaultExportFolder = null, IUnsavedSettings? unsaved = null,
+                              IBlobPublisher? blob = null)
+        : base(feeds, ipinfo, ui, defaultExportFolder, AppText.AzureLoading, gate, unsaved, blob)
     {
         _azure = feeds;
         _ipinfo = ipinfo;

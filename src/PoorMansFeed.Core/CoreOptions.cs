@@ -34,4 +34,10 @@ public sealed record CoreOptions
 
     /// <summary>The largest blacklist answer read; a larger one is refused as a bad answer.</summary>
     public int AbuseIpDbMaxBlacklistBytes { get; init; } = 16 * 1024 * 1024;
+
+    /// <summary>Each Blob Storage request's whole budget, from the send to the last byte of its answer.</summary>
+    public int BlobRequestTimeoutSeconds { get; init; } = 300;
+
+    /// <summary>The public-access check's whole budget, from the send to the answer's headers.</summary>
+    public int BlobProbeTimeoutSeconds { get; init; } = 30;
 }

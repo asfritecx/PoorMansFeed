@@ -47,7 +47,7 @@ public static partial class AppText
     public const string ModSecurityClose = "Close with no reply (444)";
 
     public const string ModSecurityStartFreshRuleIds =
-        "After Start fresh, raise the first rule id on the Settings page above every rule id already in your server's "
+        "After Start fresh, raise the first rule id " + OnFeedsTab + " above every rule id already in your server's "
         + "configuration.";
 
     /// <summary>The line for a refused location, or null for a failure that isn't the location's.</summary>

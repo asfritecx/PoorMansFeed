@@ -22,11 +22,25 @@ public sealed class UserSettingsTests
     }
 
     [Fact]
+    public void ToString_hides_a_Blob_read_link_and_prints_the_other_settings()
+    {
+        string text = new UserSettings { BlobReadLink = SasLocation, AbuseIpDbKeepDays = 45 }.ToString();
+
+        Assert.DoesNotContain("SECRETSIG", text);
+        Assert.DoesNotContain("sp=rl", text);
+        Assert.DoesNotContain("acct.blob", text);
+        Assert.Contains("AbuseIpDbKeepDays = 45", text);
+        Assert.Contains("BlobReadLink = (hidden)", text);
+        Assert.Matches(@"ModSecurityLocation = (,| \})", text);
+    }
+
+    [Fact]
     public void ToString_prints_an_empty_location_as_empty()
     {
         string text = new UserSettings().ToString();
 
         Assert.Matches(@"ModSecurityLocation = (,| \})", text);
+        Assert.Matches(@"BlobReadLink = (,| \})", text);
         Assert.DoesNotContain("(hidden)", text);
     }
 }

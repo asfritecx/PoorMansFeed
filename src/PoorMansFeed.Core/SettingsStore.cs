@@ -97,6 +97,9 @@ public sealed class SettingsStore(string path)
         return JsonSerializer.SerializeToUtf8Bytes(settings, s_options);
     }
 
+    /// <summary>A longer read link is emptied, not cut short, as a longer ModSecurity location is.</summary>
+    internal const int MaxBlobReadLinkLength = 2_048;
+
     /// <summary>The settings with every value clamped into its range, applied on import, on load and on save.</summary>
     internal static UserSettings Normalise(UserSettings settings)
     {
@@ -114,6 +117,9 @@ public sealed class SettingsStore(string path)
                                   || settings.ModSecurityLocation.Length > ModSecurityLimits.MaxLocationLength
                 ? ""
                 : settings.ModSecurityLocation,
+            BlobReadLink = settings.BlobReadLink is null || settings.BlobReadLink.Length > MaxBlobReadLinkLength
+                ? ""
+                : settings.BlobReadLink,
         };
     }
 }

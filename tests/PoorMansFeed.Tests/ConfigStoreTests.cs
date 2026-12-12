@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Time.Testing;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.Config;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.ModSecurity;
@@ -89,6 +90,7 @@ public sealed class ConfigStoreTests : IDisposable
             ModSecurityAction = ModSecurityAction.Deny,
             ModSecurityFirstRuleId = 99_999,
             ModSecurityLocation = "/blocked list",
+            BlobReadLink = "https://acct.blob.core.windows.net/feeds?sp=r&sig=x",
         };
         ExceptionList exceptions = ExceptionList.Create(
         [
@@ -127,6 +129,7 @@ public sealed class ConfigStoreTests : IDisposable
             ModSecurityAction = (ModSecurityAction)7,
             ModSecurityFirstRuleId = 0,
             ModSecurityLocation = new string('x', ModSecurityLimits.MaxLocationLength + 1),
+            BlobReadLink = new string('x', SettingsStore.MaxBlobReadLinkLength + 1),
         }));
 
         Assert.Equal(32, store.Snapshot.Settings.IPv4MinPrefix);
@@ -136,6 +139,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(ModSecurityAction.LogOnly, store.Snapshot.Settings.ModSecurityAction);
         Assert.Equal(ModSecurityLimits.RuleIdMin, store.Snapshot.Settings.ModSecurityFirstRuleId);
         Assert.Equal("", store.Snapshot.Settings.ModSecurityLocation);
+        Assert.Equal("", store.Snapshot.Settings.BlobReadLink);
     }
 
     [Fact]
@@ -195,8 +199,10 @@ public sealed class ConfigStoreTests : IDisposable
     [InlineData("accounting")]
     public void Each_save_changes_only_its_own_row(string saved)
     {
-        Open().Dispose();
+        using (ConfigStore first = Open())
+            Assert.Equal(BlobRecordFailure.None, first.ChangeBlobUploads(record => record.With(BlobUploadRecordTests.Target())));
         Dictionary<string, byte[]> before = Blobs(ConfigFile);
+        string uploads = Metadata(ConfigFile)["blob_uploads"];
 
         using (ConfigStore store = Open())
         {
@@ -218,6 +224,7 @@ public sealed class ConfigStoreTests : IDisposable
             else
                 Assert.Equal(before[name], after[name]);
         }
+        Assert.Equal(uploads, Metadata(ConfigFile)["blob_uploads"]);
     }
 
     [Fact]
@@ -2135,7 +2142,7 @@ public sealed class ConfigStoreTests : IDisposable
         return meta;
     }
 
-    private static Dictionary<string, byte[]> Blobs(string path)
+    internal static Dictionary<string, byte[]> Blobs(string path)
     {
         using SqliteConnection conn = OpenRaw(path);
         using SqliteCommand cmd = conn.CreateCommand();
@@ -2147,7 +2154,7 @@ public sealed class ConfigStoreTests : IDisposable
         return blobs;
     }
 
-    private static void SetBlob(string path, string section, byte[] blob)
+    internal static void SetBlob(string path, string section, byte[] blob)
     {
         using SqliteConnection conn = OpenRaw(path);
         using SqliteCommand cmd = conn.CreateCommand();

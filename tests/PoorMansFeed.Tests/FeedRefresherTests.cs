@@ -8,6 +8,7 @@ using PoorMansFeed.Core;
 using PoorMansFeed.Core.AbuseIpDb;
 using PoorMansFeed.Core.Aws;
 using PoorMansFeed.Core.Azure;
+using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudFeeds;
 using PoorMansFeed.Core.FeedExceptions;
 using PoorMansFeed.Core.GoogleCloud;
@@ -36,6 +37,7 @@ public sealed class FeedRefresherTests
     private readonly FakeGoogle _google;
     private readonly FakeAzure _azure;
     private readonly FakeAws _aws;
+    private FakeBlobPublisher? _blob;
 
     public FeedRefresherTests()
     {
@@ -47,7 +49,7 @@ public sealed class FeedRefresherTests
         _aws = new FakeAws(_log);
     }
 
-    private FeedRefresher Refresher() => new(_ipinfo, _abuse, _google, _azure, _aws, _time);
+    private FeedRefresher Refresher() => new(_ipinfo, _abuse, _google, _azure, _aws, _time, _blob);
 
     private Task<RefreshRunResult> RunAsync(CancellationToken ct = default, IProgress<RefreshProgress>? progress = null) =>
         Refresher().RunAsync(progress, ct);
@@ -631,6 +633,218 @@ public sealed class FeedRefresherTests
         Assert.Empty(_log);
     }
 
+    // ----- The upload pass -----
+
+    private static readonly SavedFeedWriteProof StoredProof =
+        new("render=1", new Dictionary<string, string> { ["fortigate/stored.txt"] = "aa" });
+    private static readonly SavedFeedWriteProof WrittenProof =
+        new("render=1", new Dictionary<string, string> { ["fortigate/written.txt"] = "bb" });
+
+    private FakeBlobPublisher Publisher()
+    {
+        _blob = new FakeBlobPublisher { OnUpload = () => _log.Add("upload") };
+        return _blob;
+    }
+
+    private static BlobUploadOutcome Uploaded(int files) => BlobUploadOutcome.NotSet with { Attempted = true, Uploaded = files };
+
+    [Fact]
+    public async Task The_commit_runs_after_every_refresher_and_before_the_upload_pass()
+    {
+        SaveEveryKind();
+        Publisher();
+        var progress = new List<RefreshProgress>();
+
+        RefreshRunResult run = await RunAsync(progress: new ImmediateProgress<RefreshProgress>(progress.Add));
+
+        Assert.Equal(["google refresh", "commit 5", "upload"], _log.TakeLast(3));
+        Assert.Equal(1, _blob!.UploadSavedFeedsCalls);
+        Assert.False(run.Cancelled);
+        Assert.Equal([RefreshStep.Saving, RefreshStep.Uploading], progress.TakeLast(2).Select(p => p.Step));
+        Assert.Equal((0, 1), (progress[^1].Done, progress[^1].Total));
+        Assert.Single(progress, p => p.Step == RefreshStep.Uploading);
+    }
+
+    [Fact]
+    public async Task The_pass_gets_the_feeds_as_read_again_after_the_commit_in_key_order()
+    {
+        SavedFeed asn = Feed(FeedKind.Asn) with { Proof = StoredProof };
+        SavedFeed aws = Feed(FeedKind.Aws) with { Proof = StoredProof };
+        SavedFeed rolling = Feed(FeedKind.AbuseIpDbRolling) with { Proof = StoredProof };
+        Save(rolling, aws, asn);
+        _ipinfo.AsnResult = feed => new AsnFeedRefresh(AsnRefreshOutcome.Unchanged, null,
+                                                       new SavedFeedStamp(feed, null, WrittenProof, Now), []);
+        _abuse.RefreshResult = new RollingFeedRefresh(RollingRefreshOutcome.Unchanged, null, new SavedFeedStamp(rolling, null, null, Now));
+        var pageProof = new SavedFeedWriteProof("render=2", new Dictionary<string, string> { ["fortigate/page.txt"] = "cc" });
+        SavedFeed asnStored = asn with { Proof = WrittenProof };
+        SavedFeed awsByPage = aws with { Proof = pageProof };
+        // The store as the commit leaves it: the ASN stamp landed, a page superseded AWS, and the rolling feed was
+        // removed
+        _records.OnCommit = () =>
+        {
+            _records.Feeds.Clear();
+            _records.Feeds.AddRange([awsByPage, asnStored]);
+        };
+        Publisher();
+
+        await RunAsync();
+
+        Assert.Equal([asnStored, awsByPage], _blob!.LastFeeds!);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_read_again_that_throws_or_is_unavailable_gives_no_pass(bool throws)
+    {
+        Save(Feed(FeedKind.Asn), Feed(FeedKind.AbuseIpDbRolling));
+        _records.OnCommit = () =>
+        {
+            _records.ReadThrows = throws;
+            _records.Available = throws;
+        };
+        Publisher();
+
+        RefreshRunResult run = await RunAsync();
+
+        Assert.False(run.Cancelled);
+        Assert.Null(run.Uploads);
+        Assert.Equal(0, _blob!.UploadSavedFeedsCalls);
+        Assert.Equal(2, _records.Committed.Count);
+        Assert.All(run.Feeds, feed => Assert.Equal(FeedRefreshOutcome.Unchanged, feed.Outcome));
+    }
+
+    [Fact]
+    public async Task A_cancel_during_the_commit_sends_no_pass_and_is_a_cancelled_run()
+    {
+        Save(Feed(FeedKind.Asn), Feed(FeedKind.AbuseIpDbRolling));
+        using var cts = new CancellationTokenSource();
+        _records.OnCommit = cts.Cancel;
+        Publisher();
+
+        RefreshRunResult run = await RunAsync(cts.Token);
+
+        Assert.True(run.Cancelled);
+        Assert.Equal(0, _blob!.UploadSavedFeedsCalls);
+        Assert.Null(run.Uploads);
+        Assert.Equal(2, _records.Committed.Count);
+    }
+
+    [Fact]
+    public async Task The_result_carries_the_passs_outcomes()
+    {
+        Save(Feed(FeedKind.Asn));
+        Publisher().UploadsResult = new Dictionary<string, BlobUploadOutcome>(StringComparer.OrdinalIgnoreCase)
+        {
+            [AsnKey] = Uploaded(2),
+        };
+
+        RefreshRunResult run = await RunAsync();
+
+        Assert.Same(_blob!.UploadsResult, run.Uploads);
+    }
+
+    [Fact]
+    public async Task With_no_publisher_there_is_no_pass_and_no_uploading_step()
+    {
+        SaveEveryKind();
+        var progress = new List<RefreshProgress>();
+
+        RefreshRunResult run = await RunAsync(progress: new ImmediateProgress<RefreshProgress>(progress.Add));
+
+        Assert.Null(run.Uploads);
+        Assert.DoesNotContain(progress, p => p.Step == RefreshStep.Uploading);
+    }
+
+    [Fact]
+    public async Task With_no_upload_link_there_is_no_pass_and_no_uploading_step()
+    {
+        SaveEveryKind();
+        Publisher().HasUploadLink = false;
+        var progress = new List<RefreshProgress>();
+
+        RefreshRunResult run = await RunAsync(progress: new ImmediateProgress<RefreshProgress>(progress.Add));
+
+        Assert.Equal(0, _blob!.UploadSavedFeedsCalls);
+        Assert.Null(run.Uploads);
+        Assert.DoesNotContain(progress, p => p.Step == RefreshStep.Uploading);
+        Assert.Contains("commit 5", _log);
+    }
+
+    [Fact]
+    public async Task A_run_cancelled_during_the_feeds_sends_no_pass()
+    {
+        SaveEveryKind();
+        Publisher();
+        using var cts = new CancellationTokenSource();
+        _abuse.OnRefresh = cts.Cancel;
+        var progress = new List<RefreshProgress>();
+
+        RefreshRunResult run = await RunAsync(cts.Token, new ImmediateProgress<RefreshProgress>(progress.Add));
+
+        Assert.True(run.Cancelled);
+        Assert.Equal(0, _blob!.UploadSavedFeedsCalls);
+        Assert.Null(run.Uploads);
+        Assert.DoesNotContain(progress, p => p.Step == RefreshStep.Uploading);
+        Assert.Contains("commit 3", _log);
+    }
+
+    [Fact]
+    public async Task The_callers_cancel_during_the_pass_is_a_cancelled_run_whose_stamps_were_committed_before_it()
+    {
+        Save(Feed(FeedKind.Asn), Feed(FeedKind.AbuseIpDbRolling));
+        using var cts = new CancellationTokenSource();
+        Publisher().OnUpload = () =>
+        {
+            _log.Add("upload");
+            cts.Cancel();
+        };
+        _blob!.UploadGate = new TaskCompletionSource();
+
+        RefreshRunResult run = await RunAsync(cts.Token);
+
+        Assert.True(run.Cancelled);
+        Assert.Null(run.Uploads);
+        Assert.Equal(["commit 2", "upload"], _log.TakeLast(2));
+        Assert.Equal([AsnKey, RollingKey], _records.Committed.Select(stamp => stamp.Expected.Key));
+        Assert.All(run.Feeds, feed => Assert.Equal(FeedRefreshOutcome.Unchanged, feed.Outcome));
+    }
+
+    [Fact]
+    public async Task The_publishers_own_stop_during_the_pass_keeps_its_stopped_outcomes_after_the_commit()
+    {
+        Save(Feed(FeedKind.Asn), Feed(FeedKind.AbuseIpDbRolling));
+        Publisher().OnUpload = () =>
+        {
+            _log.Add("upload");
+            _ = _blob!.StopAsync();
+        };
+        _blob!.UploadGate = new TaskCompletionSource();
+
+        RefreshRunResult run = await RunAsync();
+
+        Assert.False(run.Cancelled);
+        Assert.Equal(["commit 2", "upload"], _log.TakeLast(2));
+        Assert.Equal(2, _records.Committed.Count);
+        Assert.NotNull(run.Uploads);
+        Assert.Equal([AsnKey, RollingKey], run.Uploads.Keys.Order(StringComparer.Ordinal));
+        Assert.All(run.Uploads.Values, outcome => Assert.Equal(BlobUploadFailure.Stopped, outcome.Failure));
+    }
+
+    [Fact]
+    public async Task A_pass_that_throws_after_the_commit_leaves_no_uploads()
+    {
+        Save(Feed(FeedKind.Asn), Feed(FeedKind.AbuseIpDbRolling));
+        Publisher().ThrowOnUpload = new InvalidOperationException("boom");
+
+        RefreshRunResult run = await RunAsync();
+
+        Assert.False(run.Cancelled);
+        Assert.Null(run.Uploads);
+        Assert.Equal(["commit 2", "upload"], _log.TakeLast(2));
+        Assert.All(run.Feeds, feed => Assert.Equal(FeedRefreshOutcome.Unchanged, feed.Outcome));
+    }
+
     // ----- Cancel and failure -----
 
     [Fact]
@@ -823,6 +1037,8 @@ public sealed class FeedRefresherTests
         public List<SavedFeedStamp> Committed { get; } = [];
         public bool ReadThrows { get; set; }
         public bool CommitThrows { get; set; }
+        /// <summary>Runs inside the commit, after it is logged, so a test can change what a later read gives.</summary>
+        public Action? OnCommit { get; set; }
 
         public SavedFeedsRead ReadSavedFeeds() =>
             ReadThrows ? throw new InvalidOperationException("boom") : new(Available, Available ? Feeds.ToList() : []);
@@ -830,6 +1046,7 @@ public sealed class FeedRefresherTests
         IReadOnlyList<SavedFeedStampOutcome> IFeedRecords.CommitRefresh(IReadOnlyList<SavedFeedStamp> stamps)
         {
             log.Add("commit " + stamps.Count);
+            OnCommit?.Invoke();
             if (CommitThrows)
                 throw new InvalidOperationException("boom");
             Committed.AddRange(stamps);

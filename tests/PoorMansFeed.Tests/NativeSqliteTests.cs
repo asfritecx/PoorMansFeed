@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 namespace PoorMansFeed.Tests;
 
 /// <summary>
-/// The native SQLite comes with Microsoft.Data.Sqlite, so a package update can change it with no line of code moving.
+/// The native SQLite comes from a package, so a package update can change it with no line of code moving.
 /// When this fails, read what the new SQLite changes and fixes before raising the version here.
 /// </summary>
 public sealed class NativeSqliteTests : IDisposable
@@ -21,9 +21,9 @@ public sealed class NativeSqliteTests : IDisposable
         using SqliteDataReader reader = command.ExecuteReader();
         Assert.True(reader.Read());
 
-        Assert.Equal("3.54.0", reader.GetString(0));
+        Assert.Equal("3.54.1", reader.GetString(0));
         // The id names the exact sources, which a rebuilt package can change under the same version number
-        Assert.Equal("2026-10-09 15:46:58 be8d059e9a49089ab2dce5ed26dd87aaf598fdc5fbe0b107c0dd758464bcd5e3",
+        Assert.Equal("2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
             reader.GetString(1));
     }
 

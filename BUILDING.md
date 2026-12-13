@@ -17,7 +17,7 @@ Each release's source is the commit its tag points to, and `main` holds the late
 ```bash
 git clone https://github.com/asfritecx/PoorMansFeed.git
 cd PoorMansFeed
-git checkout v1.4.0      # or any release's tag
+git checkout v1.4.1      # or any release's tag
 ```
 
 ## Run, build and test
@@ -30,7 +30,7 @@ dotnet test                                # run the tests
 
 - `dotnet build --warnaserror` fails on any warning, nullable warnings included.
 - A Release build fails on a package with a known vulnerability (NuGet's audit warnings NU1901 to NU1904 are errors).
-- Package versions are locked in each project's `packages.lock.json`. After changing a package, run `dotnet restore` and check the lock file's changes.
+- Package versions are locked in each project's `packages.lock.json`. After changing a package, run `dotnet restore` and check the lock file's changes. After a change to `SQLite`, `SQLitePCLRaw.bundle_e_sqlite3` or `Microsoft.Data.Sqlite`, run `dotnet restore --force-evaluate` instead: a plain restore keeps the old native SQLite package in the app's and the tests' lock files.
 - Some tests are skipped where they don't apply, so a run shows skips on every platform: the DPAPI tests run only on Windows, the file permission tests only on macOS and Linux (a few, which use `chflags` or `chmod +a`, only on macOS), and the symbolic link tests only where the account can make links. The macOS keychain tests run only when `POORMANSFEED_KEYCHAIN_TESTS=1` is set, and they use keychain items of their own.
 
 ## Release files

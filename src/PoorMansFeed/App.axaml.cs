@@ -33,6 +33,12 @@ public partial class App : Application
                 ? null
                 : IpInfoService.ForCurrentUser(paths, http, new CoreOptions(), TimeProvider.System);
             IIpInfoService service = ipinfo ?? (IIpInfoService)new UnavailableIpInfoService();
+            if (ipinfo is not null)
+            {
+                // Raised after the window's close has disposed the pages, on every quit that isn't a kill
+                desktop.Exit += (_, _) => ExitClose.Run(ipinfo, ExitClose.Patience);
+            }
+
             IAbuseIpDbService? abuse = paths is null || ipinfo is null
                 ? null
                 : AbuseIpDbService.ForCurrentUser(paths, ipinfo, new CoreOptions(), TimeProvider.System);

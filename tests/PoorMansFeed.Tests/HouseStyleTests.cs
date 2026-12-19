@@ -338,6 +338,10 @@ public sealed partial class HouseStyleTests
             ["AS15169_ipv4.txt", "AS15169_ipv6.txt"], [10000, 10001], "AS15169", "/etc/modsecurity/lists",
             PoorMansFeed.Core.ModSecurity.ModSecurityAction.LogOnly), TimeProvider.System, _ => Task.CompletedTask));
         yield return new ReadLinkDialog("", null, TimeProvider.System);
+        yield return new CopyLinksDialog(new CopyLinksModel(new CopyLinksPrompt("AS15169",
+            [("fortigate/AS15169_ipv4.txt", "https://example.blob.core.windows.net/feeds/fortigate/AS15169_ipv4.txt?sp=r"),
+             ("fortigate/AS15169_ipv6.txt", "https://example.blob.core.windows.net/feeds/fortigate/AS15169_ipv6.txt?sp=r")],
+            "", isCautionWarning: false), _ => Task.CompletedTask));
     }
 
     // x:Name lives in the XAML namespace, so it has to be looked up as a namespaced name: Attribute("x:Name") throws an

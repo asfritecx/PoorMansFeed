@@ -342,7 +342,7 @@ public sealed class CloseChainTests
             throw new NotSupportedException();
         public Task<HistoryState> ClearHistoryAsync(CancellationToken ct) => throw new NotSupportedException();
         public SavedFeedsRead ReadSavedFeeds() => new(false, []);
-        public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct) =>
+        public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct) =>
             throw new NotSupportedException();
         IReadOnlyList<SavedFeedStampOutcome> IFeedRecords.CommitRefresh(IReadOnlyList<SavedFeedStamp> stamps) =>
             throw new NotSupportedException();

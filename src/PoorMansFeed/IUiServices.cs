@@ -55,6 +55,9 @@ public interface IUiServices
     /// <summary>Shows the rules for the prompt's files until the dialog is closed; nothing in it is saved.</summary>
     Task ShowModSecurityRulesAsync(ModSecurityRulesPrompt prompt);
 
+    /// <summary>Lists the feed's links until the dialog is closed; each row's Copy copies its one whole link.</summary>
+    Task ShowCopyLinksAsync(CopyLinksPrompt prompt);
+
     /// <summary>Says no feed type is ticked and offers the Settings page. Completes however it is dismissed.</summary>
     Task<ConfigureFeedsChoice> AskToConfigureFeedsAsync();
 

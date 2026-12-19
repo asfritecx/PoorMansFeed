@@ -268,6 +268,169 @@ public sealed class BlobPublisher : IBlobPublisher
         return map;
     }
 
+    public async Task<BlobDeleteOutcome> DeleteRetiredFeedAsync(SavedFeed feed, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(feed);
+        if (!feed.Retired || !HasUploadLink)
+            return BlobDeleteOutcome.NotSet;
+        // Every name a retire writes; the delete then sends only those the record proves hold its header-only file
+        string[] keys = [.. RetiredFeedWriter.RetiredFileKeys(feed.Kind, feed.Key)];
+        if (keys.Length == 0)
+            return BlobDeleteOutcome.NotSet;
+
+        var run = new DeleteRun();
+        using CancellationTokenSource linked = Linked(ct);
+        CancellationToken token = linked.Token;
+        try
+        {
+            if (HeldForClose)
+                return run.Result(BlobUploadFailure.Stopped);
+            if (_records.Read().IsNewer)
+                return run.Result(BlobUploadFailure.RecordNewer);
+
+            await _gate.WaitAsync(token);
+            try
+            {
+                return await Task.Run(() => LockedDeleteAsync(run, feed.Key, keys, token), token);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        // Each key already gone was forgotten as it went
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && token.IsCancellationRequested)
+        {
+            return run.Result(BlobUploadFailure.Stopped);
+        }
+        catch (Exception ex) when (!IsCallerCancellation(ex, ct))
+        {
+            Trace.TraceError($"The Blob Storage delete failed unexpectedly ({ex.GetType().Name}).");
+            return run.Result(BlobUploadFailure.ServiceError);
+        }
+    }
+
+    private async Task<BlobDeleteOutcome> LockedDeleteAsync(DeleteRun run, string feedKey, string[] keys, CancellationToken token)
+    {
+        if (HeldForClose)
+            return run.Result(BlobUploadFailure.Stopped);
+        // A page write records its feed before it waits here to upload, so one saved live after the Remove shows
+        SavedFeedsRead saved = _ipinfo.Records.ReadSavedFeeds();
+        if (!saved.Available)
+            return run.Result(BlobUploadFailure.SavedFeedsUnreadable);
+        if (saved.Feeds.Any(other => !other.Retired && string.Equals(other.Key, feedKey, StringComparison.OrdinalIgnoreCase)))
+            return run.Result(BlobUploadFailure.FeedSavedAgain);
+        BlobUploadRecord record = _records.Read();
+        if (record.IsNewer)
+            return run.Result(BlobUploadFailure.RecordNewer);
+        if (!_link.HasToken)
+            return run.Result(BlobUploadFailure.NoLink);
+        if (record.Current is not { } current)
+            return run.Result(BlobUploadFailure.NotTestedPrivate);
+        (BlobUploadLink? link, BlobUploadFailure linkFailure, BlobLinkProblem problem) = LoadLink();
+        if (link is null)
+            return run.Result(linkFailure, problem: problem);
+        string container = link.ContainerUri.AbsoluteUri;
+        List<string> proven = Classify(run, record, container, keys);
+        // Nothing would be sent, so no refusal below has anything to stop
+        if (proven.Count == 0)
+            return run.Result(BlobUploadFailure.None);
+        // Set link records the container as current before any Test, so the guard asks what a Test found
+        if (!string.Equals(current.Container, container, StringComparison.Ordinal)
+            || AccessOf(record, container) is not (BlobContainerAccess.Private or BlobContainerAccess.Public))
+            return run.Result(BlobUploadFailure.NotTestedPrivate);
+        // A stored policy's rights aren't in the link, so only the service can tell
+        if (link.Permissions is { } rights && !rights.Contains('d', StringComparison.Ordinal))
+            return run.Result(BlobUploadFailure.MissingRights);
+
+        foreach (string key in proven)
+        {
+            BlobRequestFailure deleted = await DeleteAsync(link, key, token);
+            switch (deleted)
+            {
+                case BlobRequestFailure.None:
+                    run.Deleted++;
+                    run.RecordFailed |= !Gone(container, key);
+                    break;
+                case BlobRequestFailure.NotFound:
+                    run.NotThere++;
+                    run.RecordFailed |= !Gone(container, key);
+                    break;
+                case BlobRequestFailure.BlobLocked or BlobRequestFailure.ContainerLocked:
+                    run.Refused(Mapped(deleted), key);
+                    break;
+                default:
+                    return run.Result(Mapped(deleted), key);
+            }
+        }
+        return run.Result(run.FirstRefusal, run.FirstRefused);
+    }
+
+    /// <summary>The proven keys in order; each key is counted before any refusal that needs the container.</summary>
+    private List<string> Classify(DeleteRun run, BlobUploadRecord record, string container, string[] keys)
+    {
+        string folder = ExportFolders.Resolve(_ipinfo.Settings, _defaultExportFolder);
+        IReadOnlyDictionary<string, BlobUpload> uploaded = record.Find(container)?.Blobs
+            ?? new Dictionary<string, BlobUpload>(StringComparer.Ordinal);
+        var proven = new List<string>();
+        foreach (string key in keys)
+        {
+            bool elsewhere = record.Targets.Any(target =>
+                !string.Equals(target.Container, container, StringComparison.Ordinal) && target.Blobs.ContainsKey(key));
+            if (elsewhere)
+                run.LeftElsewhere++;
+            switch (Emptied(uploaded, folder, key))
+            {
+                case true:
+                    proven.Add(key);
+                    break;
+                // Its one known blob is in the other container, so the elsewhere count already names it
+                case false when elsewhere && !uploaded.ContainsKey(key):
+                    break;
+                case false:
+                    run.NotEmptied++;
+                    break;
+                // Neither uploaded here nor written here, as far as the app knows, so there is nothing to ask for
+                case null:
+                    break;
+            }
+        }
+        run.Classified(proven.Count);
+        return proven;
+    }
+
+    /// <summary>True when the header-only local file is the blob's last upload; null when neither exists.</summary>
+    private bool? Emptied(IReadOnlyDictionary<string, BlobUpload> uploaded, string folder, string key)
+    {
+        (byte[]? bytes, BlobUploadFailure failure) = ReadFile(PathOf(folder, key));
+        bool hasEntry = uploaded.TryGetValue(key, out BlobUpload? upload);
+        if (bytes is null)
+            return failure == BlobUploadFailure.FileChanged && !hasEntry ? null : false;
+        return hasEntry && IsHeaderOnly(bytes)
+            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), upload!.Sha256, StringComparison.Ordinal);
+    }
+
+    // At once, so a stop or a later failure leaves no deleted blob in the record for the skip or Copy links to trust
+    private bool Gone(string container, string key)
+    {
+        Unhold(container, key);
+        // The store skips the write only for the same instance
+        BlobRecordFailure changed = _records.Change(record =>
+            record.Find(container) is { } target
+            && (target.Blobs.ContainsKey(key) || target.ToEmpty.Contains(key, StringComparer.Ordinal))
+                ? record.With(target with
+                {
+                    Blobs = target.Blobs.Where(pair => !string.Equals(pair.Key, key, StringComparison.Ordinal))
+                        .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
+                    ToEmpty = [.. target.ToEmpty.Where(queued => !string.Equals(queued, key, StringComparison.Ordinal))],
+                })
+                : record);
+        if (changed == BlobRecordFailure.None)
+            return true;
+        Trace.TraceWarning("A Blob Storage blob was deleted, but the upload record could not forget it.");
+        return false;
+    }
+
     public async Task<BlobTestResult> TestAsync(CancellationToken ct)
     {
         if (!_gate.Wait(0))
@@ -760,6 +923,16 @@ public sealed class BlobPublisher : IBlobPublisher
         return await _client.PutAsync(link, key, body, token);
     }
 
+    // A delete of a blob already gone answers 404, so asking once more is as safe as a repeated put
+    private async Task<BlobRequestFailure> DeleteAsync(BlobUploadLink link, string key, CancellationToken token)
+    {
+        BlobRequestFailure deleted = await _client.DeleteAsync(link, key, token);
+        if (deleted is not (BlobRequestFailure.Busy or BlobRequestFailure.ServiceError))
+            return deleted;
+        await Task.Delay(RetryDelay, _time, token);
+        return await _client.DeleteAsync(link, key, token);
+    }
+
     private (BlobUploadLink? Link, BlobUploadFailure Failure, BlobLinkProblem Problem) LoadLink()
     {
         if (_link.TryLoad() is not { } text)
@@ -774,20 +947,7 @@ public sealed class BlobPublisher : IBlobPublisher
     /// <summary>The mapped failure; a container that isn't there any more is forgotten, its queue too.</summary>
     private BlobUploadFailure Failed(BlobRequestFailure put, string container)
     {
-        BlobUploadFailure failure = put switch
-        {
-            BlobRequestFailure.Refused => BlobUploadFailure.Refused,
-            BlobRequestFailure.MissingRights => BlobUploadFailure.MissingRights,
-            BlobRequestFailure.SharedKeyDisabled => BlobUploadFailure.SharedKeyDisabled,
-            BlobRequestFailure.ContainerNotFound => BlobUploadFailure.ContainerNotFound,
-            BlobRequestFailure.ContainerLocked => BlobUploadFailure.ContainerLocked,
-            BlobRequestFailure.BlobLocked => BlobUploadFailure.BlobLocked,
-            BlobRequestFailure.BodyRejected => BlobUploadFailure.BodyRejected,
-            BlobRequestFailure.TooLarge => BlobUploadFailure.TooLarge,
-            BlobRequestFailure.Busy => BlobUploadFailure.Busy,
-            BlobRequestFailure.Offline => BlobUploadFailure.Offline,
-            _ => BlobUploadFailure.ServiceError,
-        };
+        BlobUploadFailure failure = Mapped(put);
         if (failure == BlobUploadFailure.ContainerNotFound)
         {
             DateTimeOffset now = _time.GetUtcNow();
@@ -804,6 +964,21 @@ public sealed class BlobPublisher : IBlobPublisher
         }
         return failure;
     }
+
+    private static BlobUploadFailure Mapped(BlobRequestFailure request) => request switch
+    {
+        BlobRequestFailure.Refused => BlobUploadFailure.Refused,
+        BlobRequestFailure.MissingRights => BlobUploadFailure.MissingRights,
+        BlobRequestFailure.SharedKeyDisabled => BlobUploadFailure.SharedKeyDisabled,
+        BlobRequestFailure.ContainerNotFound => BlobUploadFailure.ContainerNotFound,
+        BlobRequestFailure.ContainerLocked => BlobUploadFailure.ContainerLocked,
+        BlobRequestFailure.BlobLocked => BlobUploadFailure.BlobLocked,
+        BlobRequestFailure.BodyRejected => BlobUploadFailure.BodyRejected,
+        BlobRequestFailure.TooLarge => BlobUploadFailure.TooLarge,
+        BlobRequestFailure.Busy => BlobUploadFailure.Busy,
+        BlobRequestFailure.Offline => BlobUploadFailure.Offline,
+        _ => BlobUploadFailure.ServiceError,
+    };
 
     private static BlobUploadFailure? RecordFailure(BlobRecordFailure changed, bool gone) => changed switch
     {
@@ -1013,6 +1188,66 @@ public sealed class BlobPublisher : IBlobPublisher
     private sealed record PassFile(string Key, string? Sha256);
 
     private sealed record SentBlob(string Key, string Hash, DateTimeOffset At);
+
+    private sealed class DeleteRun
+    {
+        public int Deleted { get; set; }
+
+        public int NotThere { get; set; }
+
+        public int LeftElsewhere { get; set; }
+
+        public int NotEmptied { get; set; }
+
+        public bool RecordFailed { get; set; }
+
+        public bool IsClassified { get; private set; }
+
+        public int Proven { get; private set; }
+
+        public void Classified(int proven)
+        {
+            IsClassified = true;
+            Proven = proven;
+        }
+
+        public BlobUploadFailure FirstRefusal { get; private set; }
+
+        public string? FirstRefused { get; private set; }
+
+        public int Held { get; private set; }
+
+        // A container's immutability policy keeps every blob in it, so it outranks a lease on one
+        public BlobUploadFailure Hold { get; private set; }
+
+        public void Refused(BlobUploadFailure failure, string key)
+        {
+            Held++;
+            if (Hold != BlobUploadFailure.ContainerLocked)
+                Hold = failure;
+            if (FirstRefused is not null)
+                return;
+            FirstRefusal = failure;
+            FirstRefused = key;
+        }
+
+        public BlobDeleteOutcome Result(BlobUploadFailure failure, string? file = null,
+                                        BlobLinkProblem problem = BlobLinkProblem.None)
+        {
+            bool unsaved = failure == BlobUploadFailure.None && RecordFailed;
+            return new(true, Deleted, NotThere, unsaved ? BlobUploadFailure.RecordSaveFailed : failure,
+                       unsaved ? null : file, problem)
+            {
+                LeftElsewhere = LeftElsewhere,
+                NotEmptied = NotEmptied,
+                Classified = IsClassified,
+                Left = IsClassified ? Proven - Deleted - NotThere : 0,
+                Hold = Hold,
+                HeldFile = FirstRefused,
+                Held = Held,
+            };
+        }
+    }
 
     /// <summary>One outcome per feed, filled as the pass goes; what isn't filled when it ends gets that end.</summary>
     private sealed class Pass(BlobPublisher owner, int count)

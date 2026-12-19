@@ -6,14 +6,19 @@ using System.Text.RegularExpressions;
 
 namespace PoorMansFeed.Core.BlobStorage;
 
-public enum BlobRequestFailure { None, Refused, MissingRights, SharedKeyDisabled, ContainerNotFound, ContainerLocked, BlobLocked, BodyRejected, TooLarge, Busy, ServiceError, Offline }
+/// <summary>NotFound is a delete's 404 only: the blob, or its container, is not there.</summary>
+public enum BlobRequestFailure
+{
+    None, Refused, MissingRights, SharedKeyDisabled, ContainerNotFound, ContainerLocked, BlobLocked, BodyRejected, TooLarge,
+    Busy, ServiceError, Offline, NotFound,
+}
 
 public enum BlobAnonymousRead { NotReadable, Readable, Unknown }
 
 public enum BlobLinkRead { CannotRead, CanRead, Unknown }
 
 /// <summary>
-/// The two Blob Storage requests. Every answer maps to a value; no trace holds the link, its address or its SAS, and
+/// The Blob Storage requests. Every answer maps to a value; no trace holds the link, its address or its SAS, and
 /// a redirect is never followed (the publisher's handler has them off, and an answer from elsewhere is not read).
 /// </summary>
 internal sealed partial class BlobClient
@@ -104,6 +109,73 @@ internal sealed partial class BlobClient
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             Trace.TraceWarning("The Blob Storage upload timed out.");
+            return BlobRequestFailure.Offline;
+        }
+    }
+
+    /// <summary>
+    /// Deletes the blob and its snapshots; any 404 is NotFound. Only the caller's own cancellation escapes.
+    /// </summary>
+    internal async Task<BlobRequestFailure> DeleteAsync(BlobUploadLink link, string blobPath, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        Uri target = link.BlobUri(blobPath);
+        ct.ThrowIfCancellationRequested();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_options.BlobRequestTimeoutSeconds));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, target);
+            // Without it a blob that has snapshots is refused with 409 SnapshotsPresent
+            request.Headers.TryAddWithoutValidation("x-ms-delete-snapshots", "include");
+            request.Headers.TryAddWithoutValidation("x-ms-version", ServiceVersion);
+            request.Headers.TryAddWithoutValidation("User-Agent", _options.UserAgent);
+
+            using HttpResponseMessage response =
+                await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            if (!IsSameEndpoint(response.RequestMessage?.RequestUri, target))
+            {
+                Trace.TraceWarning("The Blob Storage delete was answered by another host, so the answer was not read.");
+                return BlobRequestFailure.ServiceError;
+            }
+
+            int status = (int)response.StatusCode;
+            if (status is >= 300 and < 400 or 429 or 500 or 503)
+            {
+                Trace.TraceWarning($"The Blob Storage delete failed with HTTP {status}.");
+                return status >= 400 ? BlobRequestFailure.Busy : BlobRequestFailure.ServiceError;
+            }
+
+            if (!IsFromTheService(response))
+            {
+                Trace.TraceWarning($"The Blob Storage delete's answer had no storage service request id (HTTP {status}).");
+                return BlobRequestFailure.ServiceError;
+            }
+
+            if (status == 202)
+                return BlobRequestFailure.None;
+            if (status == 404)
+                return BlobRequestFailure.NotFound;
+
+            // The code refines the answer but isn't traced: the upload's trace is the one place a code may be written
+            string? code = status is 400 or 403 or 409 ? await ErrorCodeAsync(response, ct, linked.Token) : null;
+            Trace.TraceWarning($"The Blob Storage delete failed with HTTP {status}.");
+            return ByAnswer(status, code);
+        }
+        catch (HttpRequestException)
+        {
+            Trace.TraceWarning("The Blob Storage delete could not reach the service.");
+            return BlobRequestFailure.Offline;
+        }
+        catch (IOException)
+        {
+            Trace.TraceWarning("The Blob Storage delete's connection failed.");
+            return BlobRequestFailure.Offline;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Trace.TraceWarning("The Blob Storage delete timed out.");
             return BlobRequestFailure.Offline;
         }
     }

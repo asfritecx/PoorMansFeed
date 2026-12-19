@@ -189,6 +189,7 @@ public sealed class SavedFeedsTextTests
         Assert.Equal("The saved feeds couldn't be read, so nothing was removed. Please try again or contact the "
                      + "Infra Team.",
                      AppText.SavedFeedRemoveLine(SavedFeedsFailure.Unavailable, "AS64500"));
+        Assert.Equal(AppText.SavedFeedRemoveChanged("AS64500"), AppText.SavedFeedRemoveLine(SavedFeedsFailure.Changed, "AS64500"));
         SavedFeedsFailure[] others = [SavedFeedsFailure.TooMany, SavedFeedsFailure.StorageError, (SavedFeedsFailure)99];
         foreach (SavedFeedsFailure failure in others)
         {

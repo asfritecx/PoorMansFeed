@@ -622,6 +622,201 @@ public sealed class DialogTests
         owner.Close();
     }
 
+    // ----- the Copy links dialog -----
+
+    private const string LinkContainer = "https://acct.blob.core.windows.net/feeds";
+    private const string LinkSas = "?sv=2026-04-06&sr=c&sp=r&se=2099-01-01&sig=SENTINEL";
+    private const string LinkIpv4Key = "fortigate/AS64500_ipv4.txt";
+    private const string LinkIpv6Key = "fortigate/AS64500_ipv6.txt";
+
+    private static CopyLinksDialog LinksDialog(Func<string, Task> copyText, string caution = "", bool warning = false) =>
+        new(new CopyLinksModel(new CopyLinksPrompt("AS64500",
+            [(LinkIpv4Key, LinkContainer + "/" + LinkIpv4Key + LinkSas), (LinkIpv6Key, LinkContainer + "/" + LinkIpv6Key + LinkSas)],
+            caution, warning), copyText));
+
+    private static List<Button> RowCopyButtons(Window dialog) =>
+        dialog.FindControl<ItemsControl>("LinksList")!.GetVisualDescendants().OfType<Button>().ToList();
+
+    // A row's Copy runs a bound command, which RaiseEvent wouldn't, so the button's own command and parameter are run
+    private static void PressRowCopy(Button button)
+    {
+        Assert.True(button.Command!.CanExecute(button.CommandParameter));
+        button.Command.Execute(button.CommandParameter);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public void TheCopyLinksDialogShowsARowPerLinkAndNeverTheSas()
+    {
+        Window owner = ShownOwner();
+        CopyLinksDialog dialog = LinksDialog(_ => Task.CompletedTask);
+        Task result = dialog.ShowDialog(owner);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+        Assert.Equal(AppText.CopyLinksTitle("AS64500"), dialog.Title);
+        Assert.Equal(AppText.CopyLinksTitle("AS64500"), dialog.FindControl<TextBlock>("TitleText")!.Text);
+        Assert.Equal(AppText.CopyLinksMessage, dialog.FindControl<TextBlock>("MessageText")!.Text);
+        Assert.Equal(AppText.Close, dialog.FindControl<Button>("CloseButton")!.Content);
+
+        List<Border> rows = dialog.FindControl<ItemsControl>("LinksList")!.GetVisualDescendants().OfType<Border>()
+            .Where(border => border.Classes.Contains("row")).ToList();
+        Assert.Equal(2, rows.Count);
+        TextBlock ipv4 = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == LinkIpv4Key);
+        Assert.Contains("mono", ipv4.Classes);
+        Assert.Equal(LinkContainer + "/" + LinkIpv4Key, ToolTip.GetTip(ipv4));
+        Assert.Single(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == LinkIpv6Key);
+
+        List<Button> copies = RowCopyButtons(dialog);
+        Assert.Equal(2, copies.Count);
+        Assert.All(copies, button => Assert.Equal(AppText.CopyLinkButton, button.Content));
+        Assert.Equal([AppText.CopyLinkName(LinkIpv4Key), AppText.CopyLinkName(LinkIpv6Key)],
+            copies.Select(button => AutomationProperties.GetName(button)));
+        Assert.Equal([AppText.CopyLinkName(LinkIpv4Key), AppText.CopyLinkName(LinkIpv6Key)],
+            copies.Select(button => ToolTip.GetTip(button) as string));
+
+        // No text, tooltip or accessible name in the dialog carries the read link's SAS
+        foreach (Control control in dialog.GetVisualDescendants().OfType<Control>())
+        {
+            string[] shown = [(control as TextBlock)?.Text ?? "", ToolTip.GetTip(control) as string ?? "",
+                AutomationProperties.GetName(control) ?? ""];
+            Assert.All(shown, text => Assert.DoesNotContain("sig=", text, StringComparison.Ordinal));
+        }
+
+        PressEscape(dialog);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void ARowsCopyCopiesThatRowsWholeLinkAndKeepsTheDialogOpen()
+    {
+        Window owner = ShownOwner();
+        var copied = new List<string>();
+        CopyLinksDialog dialog = LinksDialog(text =>
+        {
+            copied.Add(text);
+            return Task.CompletedTask;
+        });
+        Task result = dialog.ShowDialog(owner);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        TextBlock status = dialog.FindControl<TextBlock>("CopyStatusText")!;
+
+        PressRowCopy(RowCopyButtons(dialog)[1]);
+
+        Assert.Equal([LinkContainer + "/" + LinkIpv6Key + LinkSas], copied);
+        Assert.Equal(AppText.CopyLinkCopied(LinkIpv6Key), status.Text);
+        Assert.DoesNotContain("placeholder", status.Classes);
+        Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(status));
+        Assert.False(result.IsCompleted);
+
+        PressRowCopy(RowCopyButtons(dialog)[0]);
+        Assert.Equal(LinkContainer + "/" + LinkIpv4Key + LinkSas, copied[1]);
+        Assert.Equal(AppText.CopyLinkCopied(LinkIpv4Key), status.Text);
+        Assert.DoesNotContain("sig=", status.Text, StringComparison.Ordinal);
+
+        PressEscape(dialog);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void ACopyLinkThatThrowsShowsTheCopyFailedLineAndKeepsTheDialogOpen()
+    {
+        Window owner = ShownOwner();
+        CopyLinksDialog dialog = LinksDialog(_ => Task.FromException(new InvalidOperationException("clipboard unavailable")));
+        Task result = dialog.ShowDialog(owner);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        TextBlock status = dialog.FindControl<TextBlock>("CopyStatusText")!;
+
+        PressRowCopy(RowCopyButtons(dialog)[0]);
+
+        Assert.Equal(AppText.CopyLinkCopyFailed, status.Text);
+        Assert.DoesNotContain("placeholder", status.Classes);
+        Assert.False(result.IsCompleted);
+
+        PressEscape(dialog);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void EscapeClosesTheCopyLinksDialogAndEnterDoesNothing()
+    {
+        Window owner = ShownOwner();
+        int copies = 0;
+        CopyLinksDialog dialog = LinksDialog(_ =>
+        {
+            copies++;
+            return Task.CompletedTask;
+        });
+        Task result = dialog.ShowDialog(owner);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+        Assert.All(dialog.GetVisualDescendants().OfType<Button>(), button => Assert.False(button.IsDefault));
+        Assert.True(dialog.FindControl<Button>("CloseButton")!.IsCancel);
+        PressEnter(dialog);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(result.IsCompleted);
+        Assert.Equal(0, copies);
+
+        PressEscape(dialog);
+        Assert.True(result.IsCompleted);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void CloseClosesTheCopyLinksDialog()
+    {
+        Window owner = ShownOwner();
+        CopyLinksDialog dialog = LinksDialog(_ => Task.CompletedTask);
+        Task result = dialog.ShowDialog(owner);
+
+        Click(dialog.FindControl<Button>("CloseButton")!);
+
+        Assert.True(result.IsCompleted);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheCopyLinksCautionAndStatusLinesKeepTheirHeightWhileEmpty()
+    {
+        Window owner = ShownOwner();
+        CopyLinksDialog dialog = LinksDialog(_ => Task.CompletedTask);
+        Task result = dialog.ShowDialog(owner);
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        TextBlock caution = dialog.FindControl<TextBlock>("CautionText")!;
+        TextBlock status = dialog.FindControl<TextBlock>("CopyStatusText")!;
+        var content = (Control)dialog.Content!;
+        double emptyHeight = content.Bounds.Height;
+
+        Assert.Contains("placeholder", caution.Classes);
+        Assert.True(caution.IsVisible);
+        Assert.Equal(54, caution.Bounds.Height);
+        Assert.Contains("placeholder", status.Classes);
+        Assert.True(status.IsVisible);
+        Assert.Equal(36, status.Bounds.Height);
+        Assert.Equal(170, dialog.FindControl<Border>("LinksCard")!.Bounds.Height);
+
+        PressRowCopy(RowCopyButtons(dialog)[0]);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Assert.Equal(36, status.Bounds.Height);
+        Assert.Equal(emptyHeight, content.Bounds.Height);
+
+        PressEscape(dialog);
+
+        // A dialog with a warning shows it in the caution tone, in the same height
+        CopyLinksDialog warned = LinksDialog(_ => Task.CompletedTask, "1 file hasn't been uploaded to that container yet.", warning: true);
+        Task warnedResult = warned.ShowDialog(owner);
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        TextBlock warning = warned.FindControl<TextBlock>("CautionText")!;
+        Assert.DoesNotContain("placeholder", warning.Classes);
+        Assert.Contains("caution", warning.Classes);
+        Assert.Equal(54, warning.Bounds.Height);
+        Assert.Equal(emptyHeight, ((Control)warned.Content!).Bounds.Height);
+
+        PressEscape(warned);
+        owner.Close();
+    }
+
     // ----- the new addresses menu -----
 
     // A right-click in the gap between a row's address and score columns, where no text is: the row's own

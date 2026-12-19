@@ -651,7 +651,8 @@ public sealed class FeedRecordsTests : IDisposable
         SavedFeedsRead read = none.ReadSavedFeeds();
         Assert.False(read.Available);
         Assert.Empty(read.Feeds);
-        Assert.Equal(SavedFeedsFailure.Unavailable, await none.RemoveSavedFeedAsync("AS15169", CancellationToken.None));
+        Assert.Equal(new SavedFeedRemoval(SavedFeedsFailure.Unavailable, null),
+                     await none.RemoveSavedFeedAsync("AS15169", false, CancellationToken.None));
     }
 
     [Fact]
@@ -671,11 +672,60 @@ public sealed class FeedRecordsTests : IDisposable
     public async Task Remove_passes_the_stores_answer_through(SavedFeedsFailure failure)
     {
         _store.Failure = failure;
+        _store.ReadResult = new SavedFeedsRead(true, [Saved("AS15169", retired: true)]);
         var records = new FeedRecords(_temp.Paths, _time, _store);
 
-        Assert.Equal(failure, await records.RemoveSavedFeedAsync("AS15169", CancellationToken.None));
+        SavedFeedRemoval removal = await records.RemoveSavedFeedAsync("AS15169", true, CancellationToken.None);
+
+        Assert.Equal(failure, removal.Failure);
+        Assert.Equal(failure == SavedFeedsFailure.None ? _store.ReadResult.Feeds[0] : null, removal.Removed);
         Assert.Equal(["AS15169"], _store.Removes);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Remove_returns_the_feed_it_removed_as_stored_matched_ignoring_case(bool retired)
+    {
+        SavedFeed feed = Saved("AS15169", retired);
+        _store.ReadResult = new SavedFeedsRead(true, [Saved("AS13335", !retired), feed]);
+        var records = new FeedRecords(_temp.Paths, _time, _store);
+
+        SavedFeedRemoval removal = await records.RemoveSavedFeedAsync("as15169", retired, CancellationToken.None);
+
+        Assert.Equal(SavedFeedsFailure.None, removal.Failure);
+        Assert.Same(feed, removal.Removed);
+        Assert.Equal(retired, removal.Removed!.Retired);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_remove_of_a_feed_stored_in_the_other_state_gives_Changed_and_removes_nothing(bool stored)
+    {
+        _store.ReadResult = new SavedFeedsRead(true, [Saved("AS15169", stored)]);
+        var records = new FeedRecords(_temp.Paths, _time, _store);
+
+        Assert.Equal(new SavedFeedRemoval(SavedFeedsFailure.Changed, null),
+                     await records.RemoveSavedFeedAsync("as15169", !stored, CancellationToken.None));
+        Assert.Empty(_store.Removes);
+    }
+
+    [Fact]
+    public async Task A_remove_of_a_feed_not_stored_keeps_the_stores_answer()
+    {
+        _store.Failure = SavedFeedsFailure.NotFound;
+        _store.ReadResult = new SavedFeedsRead(true, [Saved("AS13335", retired: false)]);
+        var records = new FeedRecords(_temp.Paths, _time, _store);
+
+        Assert.Equal(new SavedFeedRemoval(SavedFeedsFailure.NotFound, null),
+                     await records.RemoveSavedFeedAsync("AS15169", true, CancellationToken.None));
+        Assert.Equal(["AS15169"], _store.Removes);
+    }
+
+    private SavedFeed Saved(string key, bool retired) =>
+        new(key, FeedKind.Asn, new SavedFeedPick(key[2..], null, false, null, null, null, [], [], [], [], null, null, null),
+            _time.GetUtcNow(), null, retired);
 
     [Theory]
     [InlineData(false)]
@@ -685,7 +735,8 @@ public sealed class FeedRecordsTests : IDisposable
         _store.Throws = cancelledInside ? new OperationCanceledException() : new InvalidOperationException();
         var records = new FeedRecords(_temp.Paths, _time, _store);
 
-        Assert.Equal(SavedFeedsFailure.StorageError, await records.RemoveSavedFeedAsync("AS15169", CancellationToken.None));
+        Assert.Equal(new SavedFeedRemoval(SavedFeedsFailure.StorageError, null),
+                     await records.RemoveSavedFeedAsync("AS15169", false, CancellationToken.None));
     }
 
     [Fact]
@@ -695,15 +746,18 @@ public sealed class FeedRecordsTests : IDisposable
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => records.RemoveSavedFeedAsync("AS15169", cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => records.RemoveSavedFeedAsync("AS15169", false, cts.Token));
         Assert.Empty(_store.Removes);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_remove_waits_for_a_write_of_the_same_feed_already_in_flight(bool otherCase)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_remove_waits_for_a_write_of_the_same_feed_already_in_flight(bool otherCase, bool savedLive)
     {
+        _store.ReadResult = new SavedFeedsRead(true, [Saved("AS15169", retired: true)]);
         var records = new FeedRecords(_temp.Paths, _time, _store);
         Task<IDisposable> entered;
         // The write's own flow: one started inside the test's flow would carry its hold into the remove
@@ -711,16 +765,22 @@ public sealed class FeedRecordsTests : IDisposable
             entered = Task.Run(() => records.EnterWrite("AS15169"));
         IDisposable write = await entered;
 
-        Task<SavedFeedsFailure> remove = records.RemoveSavedFeedAsync(otherCase ? "as15169" : "AS15169", CancellationToken.None);
+        Task<SavedFeedRemoval> remove = records.RemoveSavedFeedAsync(otherCase ? "as15169" : "AS15169", true,
+                                                                     CancellationToken.None);
         DateTime giveUp = DateTime.UtcNow + TimeSpan.FromSeconds(5);
         while (records.WritesInFlight < 2 && DateTime.UtcNow < giveUp)
             await Task.Delay(5);
 
         Assert.Equal(2, records.WritesInFlight);
         Assert.Empty(_store.Removes);
+        // A write that saves the feed live before it lets go keeps it saved: the Remove confirmed a retired feed
+        SavedFeed written = Saved("AS15169", retired: !savedLive);
+        _store.ReadResult = new SavedFeedsRead(true, [written]);
         write.Dispose();
-        Assert.Equal(SavedFeedsFailure.None, await remove.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Single(_store.Removes);
+        Assert.Equal(savedLive ? new SavedFeedRemoval(SavedFeedsFailure.Changed, null)
+                               : new SavedFeedRemoval(SavedFeedsFailure.None, written),
+                     await remove.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(savedLive ? 0 : 1, _store.Removes.Count);
         Assert.Equal(0, records.WritesInFlight);
     }
 
@@ -730,7 +790,8 @@ public sealed class FeedRecordsTests : IDisposable
         var records = new FeedRecords(_temp.Paths, _time, _store);
         await records.StopWritesAsync(CancellationToken.None);
 
-        Assert.Equal(SavedFeedsFailure.StorageError, await records.RemoveSavedFeedAsync("AS15169", CancellationToken.None));
+        Assert.Equal(new SavedFeedRemoval(SavedFeedsFailure.StorageError, null),
+                     await records.RemoveSavedFeedAsync("AS15169", false, CancellationToken.None));
         Assert.Empty(_store.Removes);
     }
 

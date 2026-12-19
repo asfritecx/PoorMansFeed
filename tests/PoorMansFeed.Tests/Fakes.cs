@@ -414,6 +414,9 @@ internal sealed class FakeUi : IUiServices
     /// <summary>Runs as the rules dialog when set, so a test can hold it open or make it fail.</summary>
     public Func<ModSecurityRulesPrompt, Task>? ModSecurityRulesAnswer { get; set; }
 
+    /// <summary>Runs as the Copy links dialog when set, so a test can press a row's Copy or make it fail.</summary>
+    public Func<CopyLinksPrompt, Task>? CopyLinksAnswer { get; set; }
+
     /// <summary>The configure dialog's answer; Close by default, as Esc gives.</summary>
     public ConfigureFeedsChoice ConfigureFeedsAnswer { get; set; } = ConfigureFeedsChoice.Close;
     /// <summary>Thrown by the next configure dialog, after it is recorded, as a dialog that fails to show.</summary>
@@ -485,6 +488,7 @@ internal sealed class FakeUi : IUiServices
     public List<LargeRangePrompt> LargeRangePrompts { get; } = [];
     public List<NewAddressesPrompt> NewAddressesPrompts { get; } = [];
     public List<ModSecurityRulesPrompt> ModSecurityRulesPrompts { get; } = [];
+    public List<CopyLinksPrompt> CopyLinksPrompts { get; } = [];
 
     public Task<bool> ConfirmAsync(string title, string message, string confirmText)
     {
@@ -630,6 +634,13 @@ internal sealed class FakeUi : IUiServices
         ModSecurityRulesPrompts.Add(prompt);
         OnDialogOpen?.Invoke();
         return ModSecurityRulesAnswer is { } answer ? answer(prompt) : Task.CompletedTask;
+    }
+
+    public Task ShowCopyLinksAsync(CopyLinksPrompt prompt)
+    {
+        CopyLinksPrompts.Add(prompt);
+        OnDialogOpen?.Invoke();
+        return CopyLinksAnswer is { } answer ? answer(prompt) : Task.CompletedTask;
     }
 
     public Task<ConfigureFeedsChoice> AskToConfigureFeedsAsync()
@@ -1210,6 +1221,7 @@ internal sealed class RecordingRecords : IFeedRecords
     public List<FeedRecordRequest> Requests { get; } = [];
     public Exception? Failure { get; set; }
     public IFeedRecords? Locks { get; init; }
+    public SavedFeedsRead Saved { get; set; } = new(false, []);
 
     public FeedRecordResult Record(FeedRecordRequest request)
     {
@@ -1228,8 +1240,8 @@ internal sealed class RecordingRecords : IFeedRecords
         throw new NotSupportedException();
     public Task<PoorMansFeed.Core.History.HistoryState> ClearHistoryAsync(CancellationToken ct) =>
         throw new NotSupportedException();
-    public SavedFeedsRead ReadSavedFeeds() => new(false, []);
-    public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct) =>
+    public SavedFeedsRead ReadSavedFeeds() => Saved;
+    public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct) =>
         throw new NotSupportedException();
     IReadOnlyList<SavedFeedStampOutcome> IFeedRecords.CommitRefresh(IReadOnlyList<SavedFeedStamp> stamps) =>
         throw new NotSupportedException();
@@ -1333,6 +1345,28 @@ internal sealed class FakeBlobPublisher : IBlobPublisher
                 IsBusy = false;
             }
         }
+    }
+
+    public int DeleteCalls { get; private set; }
+    public SavedFeed? LastDeletedFeed { get; private set; }
+    public CancellationToken LastDeleteToken { get; private set; }
+    public BlobDeleteOutcome DeleteResult { get; set; } = BlobDeleteOutcome.NotSet;
+    public Exception? ThrowOnDelete { get; set; }
+    /// <summary>When set, the next delete stays out until it completes; the caller's cancel ends it.</summary>
+    public TaskCompletionSource? DeleteGate { get; set; }
+
+    public async Task<BlobDeleteOutcome> DeleteRetiredFeedAsync(SavedFeed feed, CancellationToken ct)
+    {
+        DeleteCalls++;
+        LastDeletedFeed = feed;
+        LastDeleteToken = ct;
+        TaskCompletionSource? gate = DeleteGate;
+        DeleteGate = null;
+        if (gate is not null)
+            await gate.Task.WaitAsync(ct);
+        if (ThrowOnDelete is { } failure)
+            throw failure;
+        return DeleteResult;
     }
 
     /// <summary>When set, the next StopAsync returns only once it completes, after ending the pass's wait.</summary>

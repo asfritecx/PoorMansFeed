@@ -21,7 +21,7 @@ public enum BlobUploadFailure
     None, NoLink, LinkUnavailable, LinkUnusable, LinkExpired, RecordNewer, RecordSaveFailed,
     NotTestedPrivate, ContainerPublic, FileUnreadable, FileChanged, BlobLocked, ContainerLocked,
     Refused, MissingRights, SharedKeyDisabled, ContainerNotFound, BodyRejected, TooLarge, Busy, ServiceError, Offline,
-    Stopped, AccessUnknown,
+    Stopped, AccessUnknown, SavedFeedsUnreadable, FeedSavedAgain,
 }
 
 /// <summary>FailedFile is the file's key under the export folder, as in fortigate/AS13335_ipv4.txt.</summary>
@@ -37,6 +37,41 @@ public sealed record BlobUploadOutcome(bool Attempted, int Uploaded, int UpToDat
     /// The pass's container still has AbuseIPDB blobs to empty and isn't known private, so anyone may still read them.
     /// </summary>
     public bool AbuseFeedsLeft { get; init; }
+}
+
+/// <summary>
+/// A retired feed's blobs deleted. MissingRights: the link can't delete; FailedFile: the key a failure stopped at.
+/// </summary>
+public sealed record BlobDeleteOutcome(bool Attempted, int Deleted, int NotThere, BlobUploadFailure Failure, string? FailedFile,
+                                       BlobLinkProblem LinkProblem)
+{
+    /// <summary>Not retired, or no link: nothing was tried.</summary>
+    public static BlobDeleteOutcome NotSet { get; } = new(false, 0, 0, BlobUploadFailure.None, null, BlobLinkProblem.None);
+
+    /// <summary>This feed's blobs the record lists under other containers; the delete leaves them.</summary>
+    public int LeftElsewhere { get; init; }
+
+    /// <summary>
+    /// Blobs left because the record can't prove they hold the retire's header-only file; a blob known only under
+    /// another container counts in LeftElsewhere alone.
+    /// </summary>
+    public int NotEmptied { get; init; }
+
+    /// <summary>False for a refusal before the container was known, when no key was counted.</summary>
+    public bool Classified { get; init; }
+
+    /// <summary>Proven empty blobs the run didn't delete: refused, failed on, or never reached.</summary>
+    public int Left { get; init; }
+
+    /// <summary>The hold proven blobs met, ContainerLocked over BlobLocked, else None.</summary>
+    /// <remarks>Kept when a later failure ends the run, because Failure then names that failure instead.</remarks>
+    public BlobUploadFailure Hold { get; init; }
+
+    /// <summary>The first blob a hold kept.</summary>
+    public string? HeldFile { get; init; }
+
+    /// <summary>Proven blobs a lease, legal hold or immutability policy kept; each also counts in Left.</summary>
+    public int Held { get; init; }
 }
 
 public enum BlobTestState { Private, Public, Unknown, Failed, Busy }
@@ -76,6 +111,10 @@ public interface IBlobPublisher
     Task<BlobTestResult> TestAsync(CancellationToken ct);
     Task<BlobUploadOutcome> UploadFilesAsync(IReadOnlyList<FeedUploadFile> files, CancellationToken ct);
     Task<IReadOnlyDictionary<string, BlobUploadOutcome>> UploadSavedFeedsAsync(IReadOnlyList<SavedFeed> feeds, CancellationToken ct);
+    /// <summary>
+    /// Deletes a retired feed's blobs from the tested link's container; a live feed's are never deleted.
+    /// </summary>
+    Task<BlobDeleteOutcome> DeleteRetiredFeedAsync(SavedFeed feed, CancellationToken ct);
     bool HasUploaded(string container, string blobKey);
     bool IsSameAsUploadLink(BlobReadLink readLink);
     /// <summary>Reads the record and memory only, never the saved link, so it never prompts and never waits.</summary>

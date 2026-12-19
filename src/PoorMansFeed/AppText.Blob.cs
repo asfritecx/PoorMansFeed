@@ -21,8 +21,9 @@ public static partial class AppText
     public const string CloseUploadTitle = "Stop the Blob Storage work?";
     public const string CloseUploadBody =
         "Blob Storage work is still under way. Closing " + AppInfo.Name + " stops it: a file whose upload didn't "
-        + "finish is uploaded again the next time its feed is written or refreshed, and a link being saved or removed "
-        + "is finished first. Then the application closes.";
+        + "finish is uploaded again the next time its feed is written or refreshed, a removed feed's file whose delete "
+        + "didn't finish stays in the container, and a link being saved or removed is finished first. Then the "
+        + "application closes.";
     public const string CloseUploadButton = "Stop and close";
 
     public const string BlobUploading = "Uploading to Blob Storage" + Ellipsis;
@@ -128,6 +129,132 @@ public static partial class AppText
                                                + (outcome.Uploaded > 0 ? "rest of the " : "") + "AbuseIPDB feed wasn't uploaded.",
             _ => "The feed files couldn't be uploaded to Blob Storage.",
         };
+    }
+
+    public const string BlobDeleting = "Deleting from Blob Storage" + Ellipsis;
+
+    /// <summary>
+    /// How a removed feed's delete went; "" when nothing was tried. Nothing tries it again, so a failure says what to
+    /// do, in few enough words that the action line shows it whole.
+    /// </summary>
+    public static string BlobDeleteSentence(BlobDeleteOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        if (!outcome.Attempted)
+            return "";
+        int elsewhere = outcome.LeftElsewhere;
+        return BlobDeleteMainSentence(outcome) + (elsewhere > 0
+            ? " " + Number(elsewhere) + " of its files " + (elsewhere == 1 ? "is" : "are")
+              + " in a container the upload link named before."
+            : "");
+    }
+
+    private static string BlobDeleteMainSentence(BlobDeleteOutcome outcome)
+    {
+        bool kept = outcome.NotEmptied > 0;
+        switch (outcome.Failure)
+        {
+            case BlobUploadFailure.None when kept:
+                return BlobNotEmptiedSentence(outcome, pointer: true);
+            case BlobUploadFailure.None:
+                return BlobDeletedPart(outcome) + ".";
+            case BlobUploadFailure.RecordSaveFailed when kept:
+                return BlobNotEmptiedSentence(outcome, pointer: false) + " The upload record couldn't be saved.";
+            case BlobUploadFailure.RecordSaveFailed:
+                return BlobDeletedPart(outcome) + ", but the upload record couldn't be saved.";
+            case BlobUploadFailure.FeedSavedAgain:
+                return "Its files weren't deleted from Blob Storage, because the feed was saved again.";
+        }
+
+        // Refused before the keys were counted, so which files are there and what they hold is unknown
+        if (!outcome.Classified)
+            return BlobDeleteReason(outcome) + ", so nothing was deleted: see Help before you delete its files in the Azure "
+                   + "portal.";
+        string done = kept ? BlobNotEmptiedSentence(outcome, pointer: false) + " "
+            : outcome.Deleted > 0 ? "Deleted " + Count(outcome.Deleted, "file", "files") + ". "
+            : "";
+        int left = outcome.Left;
+        // A lease, legal hold or immutability policy blocks the portal's delete too, so the reason is the next step
+        bool endedByHold = outcome.Failure is BlobUploadFailure.BlobLocked or BlobUploadFailure.ContainerLocked;
+        bool heldBefore = !endedByHold && outcome.Hold is not BlobUploadFailure.None;
+        return done + BlobDeleteReason(outcome) + (left > 0
+            ? ", so " + (left == 1 ? "1 empty file stays" : Number(left) + " empty files stay")
+              + (endedByHold || heldBefore ? "."
+                 : left == 1 ? ": delete it in the Azure portal." : ": delete them in the Azure portal.")
+            : ".")
+            + (heldBefore ? " " + BlobHeldBeforeSentence(outcome) : "");
+    }
+
+    // Only the files no hold kept can go in the portal, and a container's immutability policy keeps every one
+    private static string BlobHeldBeforeSentence(BlobDeleteOutcome outcome)
+    {
+        string reason = BlobDeleteReason(outcome.Hold, outcome.HeldFile, outcome.LinkProblem);
+        if (outcome.Hold == BlobUploadFailure.ContainerLocked)
+            return reason + ".";
+        if (outcome.Held > 1)
+            reason = (outcome.HeldFile is { Length: > 0 } key ? key : "A feed file") + " and " + Number(outcome.Held - 1)
+                     + " more are kept by a lease or a legal hold";
+        int others = outcome.Left - outcome.Held;
+        return reason + (others > 0
+            ? ": delete the other " + (others == 1 ? "one" : Number(others)) + " in the Azure portal."
+            : ".");
+    }
+
+    private static string BlobDeletedPart(BlobDeleteOutcome outcome) =>
+        outcome.Deleted > 0
+            ? "Deleted " + Count(outcome.Deleted, "file", "files") + " from Blob Storage"
+              + (outcome.NotThere > 0 ? ", " + Number(outcome.NotThere) + " already gone" : "")
+            : outcome.NotThere > 0 ? "Its files were already gone from the upload link's container"
+            : "None of its files was known to be in the upload link's container";
+
+    // An unproven blob may still hold the live list, so this sentence never sends anyone straight to the portal
+    private static string BlobNotEmptiedSentence(BlobDeleteOutcome outcome, bool pointer)
+    {
+        int left = outcome.NotEmptied;
+        string end = pointer ? ": see Help before you delete " + (left == 1 ? "it." : "them.") : ".";
+        return outcome.Deleted > 0
+            ? "Deleted " + Count(outcome.Deleted, "file", "files") + " from Blob Storage, but not " + Number(left)
+              + " that couldn't be shown to be empty there" + end
+            : (left == 1 ? "1 file wasn't deleted from Blob Storage, as it couldn't"
+                : Number(left) + " files weren't deleted from Blob Storage, as they couldn't")
+              + " be shown to be empty there" + end;
+    }
+
+    private static string BlobDeleteReason(BlobDeleteOutcome outcome) =>
+        BlobDeleteReason(outcome.Failure, outcome.FailedFile, outcome.LinkProblem);
+
+    private static string BlobDeleteReason(BlobUploadFailure failure, string? failedFile, BlobLinkProblem linkProblem)
+    {
+        string file = failedFile is { Length: > 0 } key ? key : "A feed file";
+        return failure switch
+        {
+            BlobUploadFailure.MissingRights => "The upload link can't delete (it needs the d right)",
+            BlobUploadFailure.NoLink => "No upload link is saved",
+            BlobUploadFailure.LinkUnavailable => "The upload link couldn't be read from the system's store just now",
+            BlobUploadFailure.LinkUnusable => "The saved upload link can't be used (" + BlobLinkProblemText(linkProblem) + ")",
+            BlobUploadFailure.LinkExpired => "The upload link has expired",
+            BlobUploadFailure.RecordNewer => "A newer version of " + AppInfo.Name + " keeps the upload record",
+            BlobUploadFailure.NotTestedPrivate => "Test hasn't found the container private",
+            BlobUploadFailure.SavedFeedsUnreadable => "The saved feeds couldn't be read",
+            BlobUploadFailure.BlobLocked => file + " is kept by a lease or a legal hold",
+            BlobUploadFailure.ContainerLocked => "The container's immutability policy doesn't allow deletes",
+            BlobUploadFailure.Refused => "Blob Storage refused the delete: the upload link may have expired or been revoked, "
+                                         + "or the storage account's firewall doesn't allow this address",
+            BlobUploadFailure.SharedKeyDisabled =>
+                "The storage account doesn't allow Shared Key access, which an upload link needs",
+            BlobUploadFailure.Busy => "Blob Storage was busy",
+            BlobUploadFailure.ServiceError => "Blob Storage couldn't take the delete",
+            BlobUploadFailure.Offline => "Blob Storage couldn't be reached",
+            BlobUploadFailure.Stopped => "The delete stopped as the application closed",
+            _ => "The delete from Blob Storage couldn't be finished",
+        };
+    }
+
+    public static bool BlobDeleteIsWarning(BlobDeleteOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        return outcome.Attempted
+            && (outcome.Failure != BlobUploadFailure.None || outcome.LeftElsewhere > 0 || outcome.NotEmptied > 0);
     }
 
     /// <summary>The Refreshed cell's upload part; "" when nothing was tried.</summary>
@@ -292,7 +419,7 @@ public static partial class AppText
         ArgumentNullException.ThrowIfNull(result);
         string text = "";
         if (result.UploadLinkCanRead)
-            text += " The upload link can also read; one with create and write only is safer.";
+            text += " The upload link can also read; one that can't read is safer.";
         if (result.LinkExpiresSoon && result.LinkExpiresUtc is { } expires)
             text += " The upload link expires on " + BlobDate(expires) + ".";
         return text;
@@ -394,26 +521,44 @@ public static partial class AppText
     // Saved feeds page: Copy links, which puts the read link's SAS on the clipboard and nowhere else
     public const string CopyLinksButton = "Copy links";
     public static string CopyLinksName(string name) => "Copy links for " + name;
-    public const string CopyLinksBusy = "No links were copied" + Dash + "press Copy links again when the current task ends";
+    public const string CopyLinksBusy = "No links were shown" + Dash + "press Copy links again when the current task ends";
     public const string CopyLinksNoReadLink =
-        "The links couldn't be copied: no read link is saved. Set one with " + SetReadLink + " under " + BlobHeader
+        "The links couldn't be shown: no read link is saved. Set one with " + SetReadLink + " under " + BlobHeader
         + " " + OnPublishingTab + ".";
     public static string CopyLinksReadLinkRefused(BlobLinkProblem problem) =>
-        "The links couldn't be copied. The saved read link can't be used: " + BlobLinkProblemText(problem) + ".";
+        "The links couldn't be shown. The saved read link can't be used: " + BlobLinkProblemText(problem) + ".";
     public const string CopyLinksSameAsUploadLink =
-        "The links couldn't be copied: the saved read link is the saved upload link, which can write.";
+        "The links couldn't be shown: the saved read link is the saved upload link, which can write.";
     public const string CopyLinksUntested =
-        "The links couldn't be copied: press Test under " + BlobHeader + " " + OnPublishingTab + " first, so the read link can be "
+        "The links couldn't be shown: press Test under " + BlobHeader + " " + OnPublishingTab + " first, so the read link can be "
         + "told apart from the upload link.";
     public static string CopyLinksNoFortiGateFile(string name) =>
-        "The links couldn't be copied: " + name + " has no FortiGate file to link to.";
-    public const string CopyLinksFailed = "The links couldn't be copied.";
+        "The links couldn't be shown: " + name + " has no FortiGate file to link to.";
+    public const string CopyLinksFailed = "The links couldn't be shown.";
 
-    /// <summary>The copied count, then a caution sentence for each that applies; never a link.</summary>
-    public static string CopyLinksLine(string name, int links, int tooLong, bool otherContainer, bool noUploadLink,
-                                       bool untested, int notUploaded)
+    // The Copy links dialog: each row shows a file's key and copies its whole link; the SAS is never shown
+    public static string CopyLinksTitle(string name) => "Links for " + name;
+    public const string CopyLinksMessage =
+        "Copy puts one file's whole link on the clipboard, with the read link's SAS, ready for a FortiGate external "
+        + "connector. Paste it in the FortiGate's web interface, because its command line drops a pasted question mark.";
+    public const string CopyLinkButton = "Copy";
+    public static string CopyLinkName(string key) => "Copy the link to " + key;
+    public static string CopyLinkCopied(string key) => "Copied the link to " + key;
+    public const string CopyLinkCopyFailed = "The link couldn't be copied.";
+    // The family from the names a feed writer gives its files: _ipv4, _ipv6, or neither for one file holding both
+    public static string CopyLinkFamily(string key) =>
+        key.EndsWith("_ipv4.txt", StringComparison.Ordinal) ? "IPv4"
+        : key.EndsWith("_ipv6.txt", StringComparison.Ordinal) ? "IPv6"
+        : "IPv4 and IPv6";
+    public static string CopyLinkDetail(string key, int length) => CopyLinkFamily(key) + Joiner + CopyLinkLength(length);
+    public static string CopyLinkLength(int length) =>
+        Count(length, "character", "characters")
+        + (length > BlobLinks.ConnectorLinkMaxLength ? Dash + "too long for a FortiGate" : "");
+
+    /// <summary>A caution sentence for each that applies, joined; empty when none does. Never a link.</summary>
+    public static string CopyLinksCautions(int tooLong, bool otherContainer, bool noUploadLink, bool untested,
+                                           int notUploaded)
     {
-        string line = "Copied " + Count(links, "link", "links") + " for " + name;
         var cautions = new List<string>();
         if (tooLong > 0)
             cautions.Add(Count(tooLong, "link is", "links are") + " longer than the "
@@ -426,7 +571,16 @@ public static partial class AppText
             cautions.Add("The read link is for another container than the upload link's.");
         if (notUploaded > 0)
             cautions.Add(Count(notUploaded, "file hasn't", "files haven't") + " been uploaded to that container yet.");
-        return cautions.Count == 0 ? line : line + ". " + string.Join(" ", cautions);
+        return string.Join(" ", cautions);
+    }
+
+    /// <summary>The page's line once the dialog closes: the count shown, then the cautions; never a link.</summary>
+    public static string CopyLinksLine(string name, int links, int tooLong, bool otherContainer, bool noUploadLink,
+                                       bool untested, int notUploaded)
+    {
+        string line = "Showed " + Count(links, "link", "links") + " for " + name;
+        string cautions = CopyLinksCautions(tooLong, otherContainer, noUploadLink, untested, notUploaded);
+        return cautions.Length == 0 ? line : line + ". " + cautions;
     }
 
     public static bool CopyLinksIsWarning(int tooLong, bool otherContainer, bool noUploadLink, bool untested,
@@ -439,8 +593,8 @@ public static partial class AppText
     public static IReadOnlyList<string> HelpBlobStorageTexts { get; } =
     [
         "Feeds can be uploaded to a container in Azure Blob Storage, and your firewalls fetch them from there. Make two "
-            + "links to the container with a shared access signature (SAS): an upload link that can create and write but "
-            + "not read or list, set under " + BlobHeader + " " + OnPublishingTab + ", and a read link that can read, set with "
+            + "links to the container with a shared access signature (SAS): an upload link that can create and write, and "
+            + "may also delete so that Remove can delete a retired feed's files, but can't read or list, set under " + BlobHeader + " " + OnPublishingTab + ", and a read link that can read, set with "
             + SetReadLink + " in the same place and given to your firewalls.",
         "After a feed is written or retired, its files are uploaded if they've changed since their last upload or that "
             + "upload is more than a day old. Refresh all uploads every saved feed's files the same way, so an upload "
@@ -451,13 +605,22 @@ public static partial class AppText
             + "to its container, and feeds are uploaded only to a container a test has found private. If a file there "
             + "can later be read without a link, the AbuseIPDB feed is emptied there and every upload to the container "
             + "stops until a test finds it private again.",
-        "Copy links, on " + SavedFeedsTitle + ", copies the links to a feed's FortiGate files, one per line, with the read "
-            + "link's SAS. It's the only place " + GraphiteUi.AppInfo.Name + " shows those links, and it refuses the "
-            + "upload link. A FortiGate accepts a link of at most " + Number(BlobLinks.ConnectorLinkMaxLength)
-            + " characters. Paste a link in the FortiGate's web interface, because its command line drops a pasted "
-            + "question mark.",
-        "Retire a feed before you remove it: Remove leaves its files in the container, and a firewall keeps using the "
-            + "last list.",
+        "Copy links, on " + SavedFeedsTitle + ", lists a feed's FortiGate files, each with its own Copy, which puts "
+            + "that file's whole link on the clipboard with the read link's SAS, one link for one FortiGate external "
+            + "connector. The list shows each file's name and its link without the SAS: " + GraphiteUi.AppInfo.Name
+            + " shows the SAS only in Settings, and Copy links refuses the upload link. A FortiGate accepts a link of at "
+            + "most " + Number(BlobLinks.ConnectorLinkMaxLength) + " characters. Paste a link in the FortiGate's web "
+            + "interface, because its command line drops a pasted question mark.",
+        "Retire a feed before you remove it. Removing a retired feed deletes its empty files from the container, when "
+            + "the upload link can delete. A file " + AppInfo.Name + " can't show to be empty there stays, and the result "
+            + "line says so. After the upload link is set again, no file can be shown to be empty until a Refresh all has "
+            + "uploaded the feed's files again, so run one first. Removing a live feed leaves its files there, "
+            + "and a firewall keeps using the last list. A firewall keeps the last list it fetched even once the file is "
+            + "gone, so remove a retired feed only once your firewalls have fetched its empty files, and first take out "
+            + "any ModSecurity rule that reads one of its lists: a missing list stops the web server's next reload. Files "
+            + "left in a container can be deleted in the Azure portal, or in Azure Storage Explorer with a link that can "
+            + "delete. Open each one first: if it still lists addresses, a firewall that fetched it keeps blocking them "
+            + "after the delete, so take it out of every firewall and ModSecurity rule that reads it before you delete it.",
         "The storage account must allow Shared Key access, because these links are signed with the account's key. Use "
             + "a storage account with blob versioning and blob soft delete turned off, or prune old versions with a "
             + "lifecycle rule: otherwise every upload keeps a copy of the old file. A file whose upload is more than a "

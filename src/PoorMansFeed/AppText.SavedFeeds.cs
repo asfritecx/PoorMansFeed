@@ -187,15 +187,32 @@ public static partial class AppText
 
     public const string RemoveSavedFeedButton = "Remove";
 
-    public static string RemoveSavedFeedBody(FeedKind kind) =>
-        "Its files stay as they are and its change history is kept. Writing it again from " + SavedFeedPage(kind)
-        + " saves it again.";
+    /// <summary>With an upload link, a retired feed's emptied blobs are deleted and a live feed's kept.</summary>
+    public static string RemoveSavedFeedBody(FeedKind kind, bool retired = false, bool hasUploadLink = false)
+    {
+        string again = "Writing it again from " + SavedFeedPage(kind) + " saves it again.";
+        if (!hasUploadLink)
+            return "Its files stay as they are and its change history is kept. " + again;
+        return retired
+            ? "Its files whose empty versions reached the Blob Storage container are deleted from it, the FortiGate and "
+              + "ModSecurity copies alike. The files on this computer stay as they are and its change history is kept. "
+              + again + " A firewall keeps the last list it fetched, so remove it only once your firewalls have fetched "
+              + "its empty files. First take out any ModSecurity rule that reads one of its lists: a missing list stops "
+              + "the web server's next reload."
+            : "Its files stay as they are, on this computer and in the Blob Storage container, where a firewall keeps "
+              + "reading the last list. To empty them, retire it first; Remove then deletes them from the container. "
+              + "Its change history is kept. " + again;
+    }
+
+    public static string SavedFeedRemoveChanged(string name) =>
+        "Nothing was removed" + Dash + "the " + name + " feed changed since the list was read";
 
     /// <summary>Only None is not a warning.</summary>
     public static string SavedFeedRemoveLine(SavedFeedsFailure failure, string name) => failure switch
     {
         SavedFeedsFailure.None => name + " removed from saved feeds",
         SavedFeedsFailure.NotFound => "Nothing was removed" + Dash + "the " + name + " feed isn't saved any more",
+        SavedFeedsFailure.Changed => SavedFeedRemoveChanged(name),
         SavedFeedsFailure.Unavailable => "The saved feeds couldn't be read, so nothing was removed." + TryAgain,
         _ => "The " + name + " feed couldn't be removed." + TryAgain,
     };

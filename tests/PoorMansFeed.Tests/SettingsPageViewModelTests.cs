@@ -1658,8 +1658,8 @@ public sealed class SettingsPageViewModelTests
             "failed" => "The container couldn't be tested. Blob Storage couldn't be reached.",
             "busy" => "The container wasn't tested: Blob Storage work is under way. Please try again.",
             "unknown" => "Whether the container is private couldn't be checked, so nothing is uploaded yet. Please test again.",
-            "reads" => "The container is private. Feeds are uploaded to it. The upload link can also read; one with create "
-                + "and write only is safer.",
+            "reads" => "The container is private. Feeds are uploaded to it. The upload link can also read; one that can't "
+                + "read is safer.",
             "policy" => "Its access policy sets the expiry. The container is private. Feeds are uploaded to it.",
             _ => "The container couldn't be tested: press Test to try again.",
         };
@@ -1855,8 +1855,8 @@ public sealed class SettingsPageViewModelTests
     public static TheoryData<string, string, string, BlobResultTone> TestOutcomes() => new()
     {
         { "private", "Container private", "Feeds are uploaded to it.", BlobResultTone.Success },
-        { "private soon", "Container private", "Feeds are uploaded to it. The upload link can also read; one with create and "
-            + "write only is safer. The upload link expires on 2027-01-04.", BlobResultTone.Warning },
+        { "private soon", "Container private", "Feeds are uploaded to it. The upload link can also read; one that can't read "
+            + "is safer. The upload link expires on 2027-01-04.", BlobResultTone.Warning },
         { "public", "Container public",
             "The container can be read without a link: nothing is uploaded until it's private and tested again.",
             BlobResultTone.Error },

@@ -257,17 +257,32 @@ public sealed class HelpDialogModSecurityTests
     {
         IReadOnlyList<string> texts = AppText.HelpBlobStorageTexts;
         Assert.Equal(7, texts.Count);
-        Assert.Contains("an upload link that can create and write but not read or list", texts[0]);
+        Assert.Contains("an upload link that can create and write, and may also delete so that Remove can delete a "
+                        + "retired feed's files, but can't read or list", texts[0]);
         Assert.Contains("or that upload is more than a day old", texts[1]);
         Assert.Contains("Refresh all uploads every saved feed's files the same way", texts[1]);
         Assert.Contains("It first empties any AbuseIPDB files still waiting to be emptied", texts[2]);
         Assert.Contains("uploads a small test file twice, reads it back with the upload link, with a caution", texts[2]);
         Assert.Contains("Saving the upload link forgets what was uploaded to its container", texts[2]);
         Assert.Contains("only to a container a test has found private", texts[2]);
-        Assert.StartsWith("Copy links, on Saved feeds, copies the links to a feed's FortiGate files, one per line", texts[3]);
-        Assert.Contains("It's the only place PoorMansFeed shows those links", texts[3]);
+        Assert.StartsWith("Copy links, on Saved feeds, lists a feed's FortiGate files, each with its own Copy", texts[3]);
+        Assert.Contains("PoorMansFeed shows the SAS only in Settings", texts[3]);
         Assert.Contains("at most 511 characters", texts[3]);
-        Assert.Contains("Remove leaves its files in the container", texts[4]);
+        Assert.StartsWith("Retire a feed before you remove it.", texts[4]);
+        Assert.Contains("Removing a retired feed deletes its empty files from the container, when the upload link can "
+                        + "delete. A file PoorMansFeed can't show to be empty there stays, and the result line says so.",
+                        texts[4]);
+        Assert.Contains("After the upload link is set again, no file can be shown to be empty until a Refresh all has "
+                        + "uploaded the feed's files again, so run one first.", texts[4]);
+        Assert.DoesNotContain("write the feed again", texts[4]);
+        Assert.Contains("Removing a live feed leaves its files there, and a firewall keeps using the last list.", texts[4]);
+        Assert.Contains("remove a retired feed only once your firewalls have fetched its empty files", texts[4]);
+        Assert.Contains("take out any ModSecurity rule that reads one of its lists: a missing list stops the web server's "
+                        + "next reload.", texts[4]);
+        Assert.Contains("deleted in the Azure portal, or in Azure Storage Explorer with a link that can delete.", texts[4]);
+        Assert.EndsWith("Open each one first: if it still lists addresses, a firewall that fetched it keeps blocking them "
+                        + "after the delete, so take it out of every firewall and ModSecurity rule that reads it before you "
+                        + "delete it.", texts[4]);
         Assert.Contains("Shared Key access", texts[5]);
         Assert.Contains("A file whose upload is more than a day old is uploaded again", texts[5]);
         Assert.Equal(TimeSpan.FromDays(1), PoorMansFeed.Core.BlobStorage.BlobPublisher.MaxBlobAge);

@@ -90,9 +90,9 @@ public sealed class SavedFeedsFacadeTests : IDisposable
         IpInfoService service = await LaunchedServiceAsync();
         Assert.Equal(Saved, Record(service, "AS15169", WrittenAsn(), T));
 
-        Assert.Equal(SavedFeedsFailure.None, await service.Records.RemoveSavedFeedAsync("AS15169", Ct));
+        Assert.Equal(SavedFeedsFailure.None, (await service.Records.RemoveSavedFeedAsync("AS15169", false, Ct)).Failure);
         Assert.Empty(service.Records.ReadSavedFeeds().Feeds);
-        Assert.Equal(SavedFeedsFailure.NotFound, await service.Records.RemoveSavedFeedAsync("AS15169", Ct));
+        Assert.Equal(SavedFeedsFailure.NotFound, (await service.Records.RemoveSavedFeedAsync("AS15169", false, Ct)).Failure);
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class SavedFeedsFacadeTests : IDisposable
         SavedFeedsRead read = service.Records.ReadSavedFeeds();
         Assert.False(read.Available);
         Assert.Empty(read.Feeds);
-        Assert.Equal(SavedFeedsFailure.StorageError, await service.Records.RemoveSavedFeedAsync("AS15169", Ct));
+        Assert.Equal(SavedFeedsFailure.StorageError, (await service.Records.RemoveSavedFeedAsync("AS15169", false, Ct)).Failure);
     }
 
     [Fact]

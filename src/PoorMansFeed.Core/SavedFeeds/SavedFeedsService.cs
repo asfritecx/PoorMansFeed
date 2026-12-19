@@ -10,7 +10,7 @@ public interface ISavedFeedsService
     SavedFeedsRead ReadSavedFeeds();
     Task<HistoryRead> SearchHistoryAsync(HistoryQuery query, int limit, CancellationToken ct);
     Task<RetireResult> RetireAsync(FeedKind kind, string key, CancellationToken ct);
-    Task<SavedFeedsFailure> RemoveAsync(string key, CancellationToken ct);
+    Task<SavedFeedRemoval> RemoveAsync(string key, bool retired, CancellationToken ct);
     Task<HistoryState> ClearHistoryAsync(CancellationToken ct);
 
     /// <summary>The dataset's AS names for the numbers; none for a number it doesn't name or a read that fails.</summary>
@@ -119,16 +119,16 @@ public sealed class SavedFeedsService : ISavedFeedsService
         return new RetireResult(failure, folder, result.Files, result.FailedFile, result.OldFilesLeft ?? [], result.Record);
     }
 
-    public async Task<SavedFeedsFailure> RemoveAsync(string key, CancellationToken ct)
+    public async Task<SavedFeedRemoval> RemoveAsync(string key, bool retired, CancellationToken ct)
     {
         try
         {
-            return await _ipinfo.Records.RemoveSavedFeedAsync(key, ct);
+            return await _ipinfo.Records.RemoveSavedFeedAsync(key, retired, ct);
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
             TraceUnexpected(nameof(RemoveAsync), ex);
-            return SavedFeedsFailure.StorageError;
+            return new SavedFeedRemoval(SavedFeedsFailure.StorageError, null);
         }
     }
 

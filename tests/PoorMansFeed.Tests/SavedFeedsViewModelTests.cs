@@ -1044,6 +1044,7 @@ public sealed class SavedFeedsViewModelTests
     [InlineData(SavedFeedsFailure.TooMany, true)]
     [InlineData(SavedFeedsFailure.Unavailable, true)]
     [InlineData(SavedFeedsFailure.StorageError, true)]
+    [InlineData(SavedFeedsFailure.Changed, true)]
     public async Task Remove_confirms_calls_shows_its_line_and_reads_again(SavedFeedsFailure failure, bool warning)
     {
         _feeds.RemoveResult = failure;
@@ -1059,6 +1060,7 @@ public sealed class SavedFeedsViewModelTests
         Assert.Equal(AppText.RemoveSavedFeedBody(FeedKind.Aws), message);
         Assert.Equal(AppText.RemoveSavedFeedButton, button);
         Assert.Equal(["AWS_EC2_all"], _feeds.Removes);
+        Assert.Equal([false], _feeds.RemovesRetired);
         Assert.False(heldInCall);
         Assert.Equal(AppText.SavedFeedRemoveLine(failure, "AWS EC2 all regions"), vm.ActionText);
         Assert.Equal(warning, vm.IsActionWarning);
@@ -1090,6 +1092,241 @@ public sealed class SavedFeedsViewModelTests
         await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
         Assert.Equal(AppText.SavedFeedRemoveLine(SavedFeedsFailure.StorageError, "AS64500"), vm.ActionText);
         Assert.True(vm.IsActionWarning);
+    }
+
+    // ---- the delete after removing a retired feed ----
+
+    private const string AwsName = "AWS EC2 all regions";
+    private static readonly SavedFeed RetiredAws = Aws with { Retired = true };
+
+    private static readonly BlobDeleteOutcome DeletedFour =
+        new(true, 4, 0, BlobUploadFailure.None, null, BlobLinkProblem.None);
+
+    private static readonly string RemovedLine = AppText.SavedFeedRemoveLine(SavedFeedsFailure.None, AwsName);
+
+    // Remove's own record is a copy equal to the row's feed, not the same object
+    private void RemoveTakes(SavedFeed feed) => _feeds.RemovedFeed = feed with { };
+
+    public static TheoryData<BlobUploadFailure, bool> DeleteOutcomes => new()
+    {
+        { BlobUploadFailure.None, false },
+        { BlobUploadFailure.MissingRights, true },
+        { BlobUploadFailure.NotTestedPrivate, true },
+        { BlobUploadFailure.Offline, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(DeleteOutcomes))]
+    public async Task Removing_a_retired_feed_deletes_its_blobs_with_the_record_Remove_took(BlobUploadFailure failure, bool warning)
+    {
+        BlobDeleteOutcome outcome = DeletedFour with { Failure = failure };
+        var blob = new FakeBlobPublisher { DeleteResult = outcome };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+        SavedFeed removed = _feeds.RemovedFeed!;
+        SavedFeed rowFeed = vm.Feeds[0].Feed;
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        (_, string message, _) = Assert.Single(_ui.Confirms);
+        Assert.Equal(AppText.RemoveSavedFeedBody(FeedKind.Aws, retired: true, hasUploadLink: true), message);
+        Assert.Contains("are deleted", message);
+        Assert.Equal(["AWS_EC2_all"], _feeds.Removes);
+        Assert.Equal([true], _feeds.RemovesRetired);
+        Assert.Equal(1, blob.DeleteCalls);
+        Assert.Same(removed, blob.LastDeletedFeed);
+        Assert.NotSame(rowFeed, blob.LastDeletedFeed);
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleteSentence(outcome)), vm.ActionText);
+        Assert.Equal(warning, vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task Removing_a_live_feed_or_one_with_no_upload_link_deletes_nothing()
+    {
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour };
+        using (SavedFeedsViewModel live = await ActiveAsync(blob, Aws))
+        {
+            RemoveTakes(Aws);
+            await live.RemoveCommand.ExecuteAsync(live.Feeds[0]);
+            Assert.Equal(AppText.RemoveSavedFeedBody(FeedKind.Aws, retired: false, hasUploadLink: true), _ui.Confirms[^1].Message);
+            Assert.Contains("retire it first", _ui.Confirms[^1].Message);
+            Assert.Equal(RemovedLine, live.ActionText);
+        }
+
+        blob.HasUploadLink = false;
+        using (SavedFeedsViewModel noLink = await ActiveAsync(blob, RetiredAws))
+        {
+            RemoveTakes(RetiredAws);
+            await noLink.RemoveCommand.ExecuteAsync(noLink.Feeds[0]);
+            Assert.Equal(AppText.RemoveSavedFeedBody(FeedKind.Aws), _ui.Confirms[^1].Message);
+            Assert.Equal(RemovedLine, noLink.ActionText);
+        }
+
+        using (SavedFeedsViewModel noPublisher = await ActiveAsync(RetiredAws))
+        {
+            RemoveTakes(RetiredAws);
+            await noPublisher.RemoveCommand.ExecuteAsync(noPublisher.Feeds[0]);
+            Assert.Equal(AppText.RemoveSavedFeedBody(FeedKind.Aws), _ui.Confirms[^1].Message);
+            Assert.Equal(RemovedLine, noPublisher.ActionText);
+        }
+
+        Assert.Equal(0, blob.DeleteCalls);
+        Assert.Equal(3, _feeds.Removes.Count);
+        Assert.False(_ui.Confirms[^1].Message.Contains("Blob Storage", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(SavedFeedsFailure.NotFound)]
+    [InlineData(SavedFeedsFailure.TooMany)]
+    [InlineData(SavedFeedsFailure.Unavailable)]
+    [InlineData(SavedFeedsFailure.StorageError)]
+    public async Task A_failed_remove_deletes_nothing(SavedFeedsFailure failure)
+    {
+        _feeds.RemoveResult = failure;
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(0, blob.DeleteCalls);
+        Assert.Equal(AppText.SavedFeedRemoveLine(failure, AwsName), vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task A_remove_that_gives_no_record_deletes_nothing()
+    {
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        _feeds.RemovedFeed = null;
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(["AWS_EC2_all"], _feeds.Removes);
+        Assert.Equal(0, blob.DeleteCalls);
+        Assert.Equal(RemovedLine, vm.ActionText);
+        Assert.False(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task A_live_row_deletes_nothing_even_when_the_removed_record_is_retired()
+    {
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, Aws);
+        _feeds.RemovedFeed = RetiredAws with { };
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(["AWS_EC2_all"], _feeds.Removes);
+        Assert.Equal([false], _feeds.RemovesRetired);
+        Assert.Equal(0, blob.DeleteCalls);
+        Assert.Equal(RemovedLine, vm.ActionText);
+        Assert.False(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task Files_left_under_another_container_make_the_remove_line_a_warning()
+    {
+        BlobDeleteOutcome outcome = DeletedFour with { LeftElsewhere = 2 };
+        var blob = new FakeBlobPublisher { DeleteResult = outcome };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleteSentence(outcome)), vm.ActionText);
+        Assert.Contains("2 of its files are in a container the upload link named before.", vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_row_that_changed_since_the_read_is_kept_by_Remove_and_nothing_is_deleted(bool rowRetired)
+    {
+        SavedFeed rowFeed = Aws with { Retired = rowRetired };
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, rowFeed);
+        _feeds.RemoveResult = SavedFeedsFailure.Changed;
+        _feeds.Saved = new SavedFeedsRead(true, [rowFeed with { Retired = !rowRetired }]);
+        int reads = _feeds.SavedReads;
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(["AWS_EC2_all"], _feeds.Removes);
+        Assert.Equal([rowRetired], _feeds.RemovesRetired);
+        Assert.Equal(0, blob.DeleteCalls);
+        Assert.Equal(AppText.SavedFeedRemoveChanged(AwsName), vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+        Assert.Equal(reads + 1, _feeds.SavedReads);
+        Assert.Equal(!rowRetired, vm.Feeds[0].IsRetired);
+    }
+
+    [Fact]
+    public async Task Files_not_proven_empty_make_the_remove_line_a_warning()
+    {
+        BlobDeleteOutcome outcome = DeletedFour with { NotEmptied = 2 };
+        var blob = new FakeBlobPublisher { DeleteResult = outcome };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleteSentence(outcome)), vm.ActionText);
+        Assert.Contains("but not 2 that couldn't be shown to be empty there", vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task The_delete_shows_its_line_while_out_and_holds_the_page()
+    {
+        var hold = new TaskCompletionSource();
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour, DeleteGate = hold };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+
+        Task press = vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleting), vm.ActionText);
+        Assert.False(vm.IsActionWarning);
+        Assert.True(vm.IsWorking);
+        hold.SetResult();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleteSentence(DeletedFour)), vm.ActionText);
+        Assert.False(vm.IsWorking);
+    }
+
+    [Fact]
+    public async Task A_delete_that_throws_is_a_service_error_and_nothing_escapes()
+    {
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour, ThrowOnDelete = new InvalidOperationException("x") };
+        using SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+
+        await vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+
+        BlobDeleteOutcome error = new(true, 0, 0, BlobUploadFailure.ServiceError, null, BlobLinkProblem.None);
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleteSentence(error)), vm.ActionText);
+        Assert.True(vm.IsActionWarning);
+    }
+
+    [Fact]
+    public async Task A_delete_ended_by_the_pages_dispose_shows_nothing_more()
+    {
+        var blob = new FakeBlobPublisher { DeleteResult = DeletedFour, DeleteGate = new TaskCompletionSource() };
+        SavedFeedsViewModel vm = await ActiveAsync(blob, RetiredAws);
+        RemoveTakes(RetiredAws);
+
+        Task press = vm.RemoveCommand.ExecuteAsync(vm.Feeds[0]);
+        string deleting = vm.ActionText;
+        vm.Dispose();
+        await press.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(blob.LastDeleteToken.IsCancellationRequested);
+        Assert.Equal(AppText.WithUpload(RemovedLine, AppText.BlobDeleting), deleting);
+        Assert.Equal(deleting, vm.ActionText);
     }
 
     [Theory]

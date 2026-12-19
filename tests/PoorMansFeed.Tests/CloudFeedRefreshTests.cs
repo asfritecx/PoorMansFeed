@@ -542,7 +542,8 @@ public sealed class CloudFeedRefreshTests : IDisposable
             inner.SearchHistoryAsync(query, limit, ct);
         public Task<HistoryState> ClearHistoryAsync(CancellationToken ct) => inner.ClearHistoryAsync(ct);
         public SavedFeedsRead ReadSavedFeeds() => inner.ReadSavedFeeds();
-        public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct) => inner.RemoveSavedFeedAsync(key, ct);
+        public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct) =>
+            inner.RemoveSavedFeedAsync(key, retired, ct);
         IReadOnlyList<SavedFeedStampOutcome> IFeedRecords.CommitRefresh(IReadOnlyList<SavedFeedStamp> stamps) =>
             inner.CommitRefresh(stamps);
         bool IFeedRecords.SaveRefusedThisSession(string feedKey) => inner.SaveRefusedThisSession(feedKey);

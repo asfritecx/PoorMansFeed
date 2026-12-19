@@ -74,11 +74,11 @@ public sealed class SavedFeedsServiceTests : IDisposable
             throw new NotSupportedException();
         bool IFeedRecords.SaveRefusedThisSession(string feedKey) => false;
 
-        public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct)
+        public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct)
         {
             Calls.Add(nameof(RemoveSavedFeedAsync));
-            Arguments.AddRange([key, ct]);
-            return Failure is null ? Task.FromResult(RemoveAnswer) : Task.FromException<SavedFeedsFailure>(Failure);
+            Arguments.AddRange([key, retired, ct]);
+            return Failure is null ? Task.FromResult(new SavedFeedRemoval(RemoveAnswer, null)) : Task.FromException<SavedFeedRemoval>(Failure);
         }
     }
 
@@ -123,10 +123,21 @@ public sealed class SavedFeedsServiceTests : IDisposable
         _records.RemoveAnswer = SavedFeedsFailure.NotFound;
         _records.ClearAnswer = HistoryState.Usable;
 
-        Assert.Equal(SavedFeedsFailure.NotFound, await Service().RemoveAsync("AS1", Ct));
+        Assert.Equal(SavedFeedsFailure.NotFound, (await Service().RemoveAsync("AS1", false, Ct)).Failure);
         Assert.Equal(HistoryState.Usable, await Service().ClearHistoryAsync(Ct));
         Assert.Equal([nameof(IFeedRecords.RemoveSavedFeedAsync), nameof(IFeedRecords.ClearHistoryAsync)], _records.Calls);
-        Assert.Equal(["AS1", Ct, Ct], _records.Arguments);
+        Assert.Equal(["AS1", false, Ct, Ct], _records.Arguments);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Remove_passes_the_confirmed_retired_state_through(bool retired)
+    {
+        _records.RemoveAnswer = SavedFeedsFailure.Changed;
+
+        Assert.Equal(SavedFeedsFailure.Changed, (await Service().RemoveAsync("AS1", retired, Ct)).Failure);
+        Assert.Equal(["AS1", retired, Ct], _records.Arguments);
     }
 
     [Fact]
@@ -138,7 +149,7 @@ public sealed class SavedFeedsServiceTests : IDisposable
         HistoryRead read = await Service().SearchHistoryAsync(new HistoryQuery(null, null, null), 10, Ct);
         Assert.Equal(HistoryState.StorageError, read.State);
         Assert.Empty(read.Rows);
-        Assert.Equal(SavedFeedsFailure.StorageError, await Service().RemoveAsync("AS1", Ct));
+        Assert.Equal(SavedFeedsFailure.StorageError, (await Service().RemoveAsync("AS1", false, Ct)).Failure);
         Assert.Equal(HistoryState.StorageError, await Service().ClearHistoryAsync(Ct));
     }
 
@@ -153,7 +164,7 @@ public sealed class SavedFeedsServiceTests : IDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => service.SearchHistoryAsync(new HistoryQuery(null, null, null), 10, cts.Token));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RemoveAsync("AS1", cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RemoveAsync("AS1", false, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ClearHistoryAsync(cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RetireAsync(FeedKind.Asn, "AS1", cts.Token));
         _abuse.EmptyGate = new TaskCompletionSource();

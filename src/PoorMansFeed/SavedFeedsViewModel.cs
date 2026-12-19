@@ -710,15 +710,18 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
 
         string name = row.NameText;
         await PressAsync(AppText.RemoveSavedFeedBusy,
-            () => ConfirmAsync(AppText.RemoveSavedFeedTitle(name), AppText.RemoveSavedFeedBody(row.Kind),
+            () => ConfirmAsync(AppText.RemoveSavedFeedTitle(name),
+                AppText.RemoveSavedFeedBody(row.Kind, row.IsRetired, _blob is { HasUploadLink: true }),
                 AppText.RemoveSavedFeedButton),
             async () =>
             {
                 SetAction("", warning: false);
-                SavedFeedsFailure failure;
+                // The body promised the row's retired state: Remove compares it under the feed lock, so a write or
+                // retire from another page since the read makes it Changed, and the delete follows the feed it took
+                SavedFeedRemoval removal;
                 try
                 {
-                    failure = await CallServiceAsync(ct => feeds.RemoveAsync(row.Key, ct));
+                    removal = await CallServiceAsync(ct => feeds.RemoveAsync(row.Key, row.IsRetired, ct));
                 }
                 catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
                 {
@@ -726,10 +729,28 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
                 }
                 catch (Exception)
                 {
-                    failure = SavedFeedsFailure.StorageError;
+                    removal = new SavedFeedRemoval(SavedFeedsFailure.StorageError, null);
                 }
 
-                return (AppText.SavedFeedRemoveLine(failure, name), failure != SavedFeedsFailure.None);
+                SavedFeedsFailure failure = removal.Failure;
+                string line = AppText.SavedFeedRemoveLine(failure, name);
+                if (failure != SavedFeedsFailure.None || !row.IsRetired || removal.Removed is not { } removed
+                    || _disposed || _closing)
+                    return (line, failure != SavedFeedsFailure.None);
+
+                BlobDeleteOutcome? deleted;
+                try
+                {
+                    deleted = await PageUpload.DeleteAsync(_blob, removed,
+                        () => SetAction(AppText.WithUpload(line, AppText.BlobDeleting), warning: false), _lifetime.Token);
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                return deleted is null ? (line, false)
+                    : (AppText.WithUpload(line, AppText.BlobDeleteSentence(deleted)), AppText.BlobDeleteIsWarning(deleted));
             });
     }
 
@@ -743,10 +764,11 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
             () => CopyLinksCoreAsync(row.Feed, name), readAfter: false);
     }
 
-    // The links go to the clipboard only: a line counts them and never holds one, as each carries the read link's SAS
+    // The links go to the dialog's private fields and from there to the clipboard only: a line counts them and never
+    // holds one, as each carries the read link's SAS
     private async Task<(string Line, bool Warning)?> CopyLinksCoreAsync(SavedFeed feed, string name)
     {
-        string links;
+        CopyLinksPrompt prompt;
         int count;
         (int TooLong, bool OtherContainer, bool NoUploadLink, bool Untested, int NotUploaded) caution;
         try
@@ -766,33 +788,46 @@ public sealed class SavedFeedsViewModel : ObservableObject, IDisposable, ICloseP
 
             string exportFolder = ExportFolders.Resolve(settings, _defaultExportFolder);
             IReadOnlyList<string> keys = await Task.Run(() => FortiGateFileKeys(feed, exportFolder));
+            // Tested again at the moment of showing; nothing is awaited between this test and the hold
+            if (_gate.IsHeld)
+                return (AppText.CopyLinksBusy, true);
+            if (_disposed || _closing)
+                return null;
             if (keys.Count == 0)
                 return (AppText.CopyLinksNoFortiGateFile(name), true);
 
             string container = link.ContainerUri.AbsoluteUri;
             string? current = _blob?.CurrentContainer;
             bool noUploadLink = _blob is not { HasUploadLink: true };
-            List<string> lines = [.. keys.Select(key => BlobLinks.ConnectorLink(link, key))];
-            links = string.Join('\n', lines);
-            count = lines.Count;
-            caution = (lines.Count(line => line.Length > BlobLinks.ConnectorLinkMaxLength),
+            List<(string Key, string Link)> links = [.. keys.Select(key => (key, BlobLinks.ConnectorLink(link, key)))];
+            count = links.Count;
+            caution = (links.Count(item => item.Link.Length > BlobLinks.ConnectorLinkMaxLength),
                 current is not null && !string.Equals(current, container, StringComparison.Ordinal),
                 noUploadLink,
                 !noUploadLink && current is null,
                 _blob is null ? 0 : keys.Count(key => !_blob.HasUploaded(container, key)));
+            prompt = new CopyLinksPrompt(name, links,
+                AppText.CopyLinksCautions(caution.TooLong, caution.OtherContainer, caution.NoUploadLink,
+                    caution.Untested, caution.NotUploaded),
+                AppText.CopyLinksIsWarning(caution.TooLong, caution.OtherContainer, caution.NoUploadLink,
+                    caution.Untested, caution.NotUploaded));
         }
         catch (Exception)
         {
             return (AppText.Generic, true);
         }
 
-        try
+        // The gate is held only while the dialog is open, as a confirmation holds it
+        using (IDisposable hold = _gate.Hold())
         {
-            await _ui.CopyTextAsync(links);
-        }
-        catch (Exception)
-        {
-            return (AppText.CopyLinksFailed, true);
+            try
+            {
+                await _ui.ShowCopyLinksAsync(prompt);
+            }
+            catch (Exception)
+            {
+                return (AppText.CopyLinksFailed, true);
+            }
         }
 
         return (AppText.CopyLinksLine(name, count, caution.TooLong, caution.OtherContainer, caution.NoUploadLink,

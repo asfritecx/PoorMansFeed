@@ -44,7 +44,7 @@ public sealed class AbuseIpDbClientTests : IDisposable
         Assert.Equal("https://api.abuseipdb.com/api/v2/check?ipAddress=8.8.8.8&maxAgeInDays=30", uri.AbsoluteUri);
         Assert.True(Assert.Single(_keys) == Key, "The Key header was not the saved key.");
         Assert.Equal("application/json", Assert.Single(_accepts));
-        Assert.Equal("curl/8.7.1", Assert.Single(_handler.UserAgents));
+        Assert.Equal(new CoreOptions().UserAgent, Assert.Single(_handler.UserAgents));
     }
 
     [Fact]
@@ -398,7 +398,7 @@ public sealed class AbuseIpDbClientTests : IDisposable
         Assert.DoesNotContain(Key, uri.OriginalString, StringComparison.Ordinal);
         Assert.True(Assert.Single(_keys) == Key, "The Key header was not the saved key.");
         Assert.Equal("application/json", Assert.Single(_accepts));
-        Assert.Equal("curl/8.7.1", Assert.Single(_handler.UserAgents));
+        Assert.Equal(new CoreOptions().UserAgent, Assert.Single(_handler.UserAgents));
     }
 
     [Fact]

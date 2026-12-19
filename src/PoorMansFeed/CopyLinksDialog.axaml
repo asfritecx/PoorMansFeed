@@ -1,0 +1,63 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:PoorMansFeed"
+        x:Class="PoorMansFeed.CopyLinksDialog"
+        x:DataType="local:CopyLinksModel"
+        Width="540"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="24" RowSpacing="16">
+    <TextBlock x:Name="TitleText" Classes="subtitle" Text="{Binding TitleText}" TextTrimming="CharacterEllipsis"
+               ToolTip.Tip="{Binding TitleText}" />
+    <TextBlock x:Name="MessageText" Grid.Row="1" TextWrapping="Wrap" LineHeight="22" Text="{Binding MessageText}" />
+
+    <!-- Sized for three rows, the most FortiGate files a feed has; the scroll viewer scrolls any more -->
+    <Border x:Name="LinksCard" Grid.Row="2" Classes="card" Padding="0" ClipToBounds="True" Height="170">
+      <ScrollViewer>
+        <ItemsControl x:Name="LinksList" ItemsSource="{Binding Rows}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="local:CopyLinksRow">
+              <Border Classes="row notice" AutomationProperties.Name="{Binding KeyText}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding KeyText}" Classes="mono" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding TooltipText}" />
+                    <TextBlock Text="{Binding DetailText}" Classes="caption" Classes.caution="{Binding IsTooLong}"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DetailText}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" VerticalAlignment="Center" MinWidth="88"
+                          Content="{x:Static local:AppText.CopyLinkButton}"
+                          Command="{Binding $parent[ItemsControl].((local:CopyLinksModel)DataContext).CopyCommand}"
+                          CommandParameter="{Binding}" ToolTip.Tip="{Binding CopyName}"
+                          AutomationProperties.Name="{Binding CopyName}" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+
+    <!-- Three lines kept whether or not a caution applies, so the dialog's height never depends on the cautions -->
+    <TextBlock x:Name="CautionText" Grid.Row="3" Classes="small secondary" TextWrapping="Wrap" Height="54"
+               Text="{Binding CautionText}" Classes.caution="{Binding IsCautionWarning}"
+               Classes.placeholder="{Binding !HasCaution}" />
+
+    <!-- Two lines kept: the copied line names the file, and the longest key alone is nearly the dialog's width -->
+    <TextBlock x:Name="CopyStatusText" Grid.Row="4" Classes="caption" Classes.placeholder="{Binding !HasCopyStatus}"
+               Height="36" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Text="{Binding CopyStatusText}"
+               AutomationProperties.LiveSetting="Polite" />
+
+    <!-- No default button: Enter alone does nothing, and each Copy keeps the dialog open -->
+    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CloseButton" Content="{x:Static local:AppText.Close}" MinWidth="88" IsCancel="True" Click="CloseClicked" />
+    </StackPanel>
+  </Grid>
+</Window>

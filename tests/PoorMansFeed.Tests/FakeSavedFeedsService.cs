@@ -10,6 +10,7 @@ internal sealed class FakeSavedFeedsService : ISavedFeedsService
     public HistoryRead History { get; set; } = HistoryRead.Empty(HistoryState.Usable);
     public RetireResult RetireResult { get; set; } = new(RetireFailure.None, "/exports", [], null, [], null);
     public SavedFeedsFailure RemoveResult { get; set; } = SavedFeedsFailure.None;
+    public SavedFeed? RemovedFeed { get; set; }
     public HistoryState ClearResult { get; set; } = HistoryState.Missing;
 
     public Exception? SavedException { get; set; }
@@ -37,6 +38,7 @@ internal sealed class FakeSavedFeedsService : ISavedFeedsService
     public List<(FeedKind Kind, string Key)> Retires { get; } = [];
     public List<CancellationToken> RetireTokens { get; } = [];
     public List<string> Removes { get; } = [];
+    public List<bool> RemovesRetired { get; } = [];
     public int Clears { get; private set; }
 
     public SavedFeedsRead ReadSavedFeeds()
@@ -69,15 +71,16 @@ internal sealed class FakeSavedFeedsService : ISavedFeedsService
         return RetireResult;
     }
 
-    public async Task<SavedFeedsFailure> RemoveAsync(string key, CancellationToken ct)
+    public async Task<SavedFeedRemoval> RemoveAsync(string key, bool retired, CancellationToken ct)
     {
         Removes.Add(key);
+        RemovesRetired.Add(retired);
         OnCall?.Invoke();
         await WaitAsync(RemoveGate, ct);
         RemoveGate = null;
         if (RemoveException is { } failure)
             throw failure;
-        return RemoveResult;
+        return new SavedFeedRemoval(RemoveResult, RemoveResult == SavedFeedsFailure.None ? RemovedFeed : null);
     }
 
     public async Task<HistoryState> ClearHistoryAsync(CancellationToken ct)

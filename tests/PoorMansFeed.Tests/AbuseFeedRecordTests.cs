@@ -387,7 +387,7 @@ public sealed class AbuseFeedRecordTests : IDisposable
         Seed(Generated, Downloaded, Entry("8.8.8.8"));
         AbuseIpDbService service = Service();
         await service.WriteFeedAsync(Ct);
-        Assert.Equal(SavedFeedsFailure.None, await _ipinfo.Records.RemoveSavedFeedAsync("AbuseIPDB_rolling", Ct));
+        Assert.Equal(SavedFeedsFailure.None, (await _ipinfo.Records.RemoveSavedFeedAsync("AbuseIPDB_rolling", false, Ct)).Failure);
 
         AbuseFeedWriteResult result = await service.EmptyFeedAsync(Ct);
 

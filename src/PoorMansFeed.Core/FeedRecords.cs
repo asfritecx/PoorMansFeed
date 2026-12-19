@@ -39,7 +39,7 @@ public interface IFeedRecords
 
     /// <summary>The saved feeds as config.db last committed them; it never touches the disk.</summary>
     SavedFeedsRead ReadSavedFeeds();
-    Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct);
+    Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct);
 
     /// <summary>Saves a refresh's stamps at once, an outcome per stamp; no feed lock, no history.</summary>
     internal IReadOnlyList<SavedFeedStampOutcome> CommitRefresh(IReadOnlyList<SavedFeedStamp> stamps);
@@ -177,24 +177,33 @@ public sealed class FeedRecords : IFeedRecords
 
     public SavedFeedsRead ReadSavedFeeds() => _savedFeeds?.Read() ?? new SavedFeedsRead(false, []);
 
-    public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct)
+    public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct)
     {
         ISavedFeedStore? savedFeeds = _savedFeeds;
         if (savedFeeds is null)
-            return ct.IsCancellationRequested ? Task.FromCanceled<SavedFeedsFailure>(ct) : Task.FromResult(SavedFeedsFailure.Unavailable);
+        {
+            return ct.IsCancellationRequested
+                ? Task.FromCanceled<SavedFeedRemoval>(ct)
+                : Task.FromResult(new SavedFeedRemoval(SavedFeedsFailure.Unavailable, null));
+        }
         return Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                // Under the feed's lock, so a write of it already in flight saves first and the Remove wins
+                // Under the feed's lock, so a write of it already in flight saves first and the Remove then sees it
                 using IDisposable hold = _locks.Enter(key);
-                return savedFeeds.Remove(key);
+                SavedFeed? found = savedFeeds.Read().Feeds
+                    .FirstOrDefault(feed => string.Equals(feed.Key, key, StringComparison.OrdinalIgnoreCase));
+                if (found is not null && found.Retired != retired)
+                    return new SavedFeedRemoval(SavedFeedsFailure.Changed, null);
+                SavedFeedsFailure failure = savedFeeds.Remove(key);
+                return new SavedFeedRemoval(failure, failure == SavedFeedsFailure.None ? found : null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 Trace.TraceError($"A saved feed couldn't be removed ({ex.GetType().FullName}).");
-                return SavedFeedsFailure.StorageError;
+                return new SavedFeedRemoval(SavedFeedsFailure.StorageError, null);
             }
         }, ct);
     }

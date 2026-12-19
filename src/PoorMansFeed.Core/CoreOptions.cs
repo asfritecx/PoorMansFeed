@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace PoorMansFeed.Core;
 
 public sealed record CoreOptions
@@ -7,7 +9,8 @@ public sealed record CoreOptions
     public int BatchSize { get; init; } = 10_000;
     public int MaxRetries { get; init; } = 3;
     public int HttpTimeoutMinutes { get; init; } = 5;
-    public string UserAgent { get; init; } = "curl/8.7.1";
+    /// <summary>The app's name and build version, such as "PoorMansFeed/1.4.2", sent with every request.</summary>
+    public string UserAgent { get; init; } = DefaultUserAgent;
     public string GoogleCloudRangesUrl { get; init; } = "https://www.gstatic.com/ipranges/cloud.json";
 
     /// <summary>The download page that names the current Azure service tags file. The file's own address changes weekly.</summary>
@@ -40,4 +43,19 @@ public sealed record CoreOptions
 
     /// <summary>The public-access check's whole budget, from the send to the answer's headers.</summary>
     public int BlobProbeTimeoutSeconds { get; init; } = 30;
+
+    private static readonly string DefaultUserAgent = "PoorMansFeed/" + BuildVersion();
+
+    // The one <Version> in Directory.Build.props, without a "+commit" suffix should a build ever add one
+    private static string BuildVersion()
+    {
+        Assembly assembly = typeof(CoreOptions).Assembly;
+        string? informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            int plus = informational.IndexOf('+', StringComparison.Ordinal);
+            return plus < 0 ? informational : informational[..plus];
+        }
+        return assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    }
 }

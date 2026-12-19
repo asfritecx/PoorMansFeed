@@ -248,7 +248,7 @@ public sealed class SavedPickCarryTests
             throw new NotSupportedException();
         bool IFeedRecords.SaveRefusedThisSession(string feedKey) => false;
 
-        public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct) =>
+        public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct) =>
             throw new NotSupportedException();
     }
 }

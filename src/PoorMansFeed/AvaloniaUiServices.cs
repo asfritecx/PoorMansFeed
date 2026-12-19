@@ -139,6 +139,13 @@ internal sealed class AvaloniaUiServices(Window owner, TimeProvider? time = null
         await dialog.ShowDialog(owner);
     }
 
+    public async Task ShowCopyLinksAsync(CopyLinksPrompt prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        var dialog = new CopyLinksDialog(new CopyLinksModel(prompt, CopyTextAsync));
+        await dialog.ShowDialog(owner);
+    }
+
     public async Task<ConfigureFeedsChoice> AskToConfigureFeedsAsync()
     {
         var dialog = new ConfigureFeedsDialog();

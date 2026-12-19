@@ -1,3 +1,4 @@
+using PoorMansFeed.Core.History;
 using PoorMansFeed.Core.BlobStorage;
 
 namespace PoorMansFeed.Tests;
@@ -5,6 +6,8 @@ namespace PoorMansFeed.Tests;
 public sealed class BlobUploadTextTests
 {
     private const string FailedKey = "fortigate/AS13335_ipv4.txt";
+
+    private const string HeldKey = "modsecurity/AS13335_ipv4.txt";
 
     internal static BlobUploadOutcome Outcome(BlobUploadFailure failure, int uploaded = 0, int upToDate = 0,
                                               string? file = null, bool probeUnknown = false, DateTimeOffset? expires = null,
@@ -18,6 +21,9 @@ public sealed class BlobUploadTextTests
         BlobUploadFailure.FileChanged, BlobUploadFailure.Busy, BlobUploadFailure.ServiceError, BlobUploadFailure.Offline,
         BlobUploadFailure.Stopped, BlobUploadFailure.AccessUnknown,
     ];
+
+    // Only a delete ends with these, so the upload sentence never has to tell them apart
+    private static readonly BlobUploadFailure[] DeleteOnly = [BlobUploadFailure.SavedFeedsUnreadable, BlobUploadFailure.FeedSavedAgain];
 
     public static TheoryData<int> Failures() => new(Enum.GetValues<BlobUploadFailure>().Select(value => (int)value));
 
@@ -47,9 +53,11 @@ public sealed class BlobUploadTextTests
     public void Every_sentence_differs_from_the_others(int value)
     {
         var failure = (BlobUploadFailure)value;
+        if (DeleteOnly.Contains(failure))
+            return;
         string sentence = AppText.BlobUploadSentence(Outcome(failure));
 
-        foreach (BlobUploadFailure other in Enum.GetValues<BlobUploadFailure>().Where(other => other != failure))
+        foreach (BlobUploadFailure other in Enum.GetValues<BlobUploadFailure>().Where(other => other != failure && !DeleteOnly.Contains(other)))
             Assert.NotEqual(AppText.BlobUploadSentence(Outcome(other)), sentence);
     }
 
@@ -301,7 +309,8 @@ public sealed class BlobUploadTextTests
 
         Assert.Equal("Feeds are uploaded to it." + AppText.BlobTestCautions(result), sentence);
         Assert.Equal(BlobResultTone.Warning, AppText.BlobTestResultLine(result).Tone);
-        Assert.Contains("can also read", sentence);
+        Assert.Contains(" The upload link can also read; one that can't read is safer.", sentence);
+        Assert.DoesNotContain("create and write only", sentence);
         Assert.EndsWith("The upload link expires on 2027-01-04.", sentence);
     }
 
@@ -415,6 +424,268 @@ public sealed class BlobUploadTextTests
         Assert.Contains("Blob Storage work is still under way", AppText.CloseUploadBody);
         Assert.Contains("uploaded again the next time its feed is written or refreshed", AppText.CloseUploadBody);
         Assert.Contains("a link being saved or removed is finished first", AppText.CloseUploadBody);
+        Assert.Contains("a removed feed's file whose delete didn't finish stays in the container", AppText.CloseUploadBody);
         Assert.Equal("Stop and close", AppText.CloseUploadButton);
+    }
+    // ---- the delete after Remove ----
+
+    private static BlobDeleteOutcome Deleted(BlobUploadFailure failure, int deleted = 0, int notThere = 0,
+                                             string? file = null, BlobLinkProblem problem = BlobLinkProblem.None,
+                                             bool classified = true, int left = 0) =>
+        new(true, deleted, notThere, failure, file, problem) { Classified = classified, Left = left };
+
+    private const string SeeHelp = ", so nothing was deleted: see Help before you delete its files in the Azure portal.";
+
+    private const string NoneKnown = "None of its files was known to be in the upload link's container.";
+
+    // A feed saved again keeps its files on purpose, and a record that couldn't be saved still deleted them
+    private static readonly BlobUploadFailure[] NoPortalStep =
+        [BlobUploadFailure.None, BlobUploadFailure.FeedSavedAgain, BlobUploadFailure.RecordSaveFailed];
+
+    public static TheoryData<int, int, bool, int, int, bool> DeleteCombinations()
+    {
+        var data = new TheoryData<int, int, bool, int, int, bool>();
+        foreach (BlobUploadFailure failure in Enum.GetValues<BlobUploadFailure>())
+        {
+            data.Add((int)failure, 0, false, 0, 0, false);
+            foreach (int notEmptied in new[] { 0, 2 })
+            {
+                foreach (int left in new[] { 0, 3 })
+                {
+                    data.Add((int)failure, notEmptied, true, left, 0, false);
+                    data.Add((int)failure, notEmptied, true, left, 1, false);
+                    // A hold is only noted, so the run ends with it or with a later failure, never with success
+                    if (!NoPortalStep.Contains(failure))
+                        data.Add((int)failure, notEmptied, true, left, 0, true);
+                }
+            }
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(DeleteCombinations))]
+    public void Every_delete_sentence_names_no_link_and_sends_to_the_portal_only_for_proven_files_left(
+        int value, int notEmptied, bool classified, int left, int notThere, bool hold)
+    {
+        var failure = (BlobUploadFailure)value;
+        BlobDeleteOutcome outcome = Deleted(failure, deleted: classified ? 2 : 0, notThere: notThere, file: FailedKey,
+                                            problem: BlobLinkProblem.NotContainerScope, classified: classified, left: left)
+            with { NotEmptied = notEmptied };
+        if (hold)
+            outcome = outcome with { Hold = BlobUploadFailure.BlobLocked, HeldFile = HeldKey, Held = 1 };
+
+        string sentence = AppText.BlobDeleteSentence(outcome);
+
+        Assert.False(string.IsNullOrWhiteSpace(sentence), failure.ToString());
+        foreach (string banned in new[] { "http", "?", "sig=", "sv=", "blob.core.windows.net", "feedcontainer", "Please" })
+            Assert.DoesNotContain(banned, sentence, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".", sentence);
+        Assert.DoesNotContain("tried again", sentence);
+        Assert.DoesNotContain("upload", sentence.Replace("upload link", "", StringComparison.Ordinal)
+                                               .Replace("upload record", "", StringComparison.Ordinal));
+        bool endedByHold = failure is BlobUploadFailure.BlobLocked or BlobUploadFailure.ContainerLocked;
+        bool held = endedByHold || hold;
+        bool heldBefore = hold && !endedByHold;
+        bool portalStep = classified && left > 0 && !NoPortalStep.Contains(failure) && !held;
+        // The hold keeps one of the files left, and the portal is named only for the others
+        bool othersStep = heldBefore && left > 1;
+        Assert.Equal(classified && left > 0 && held, sentence.Contains(" empty files stay.", StringComparison.Ordinal));
+        Assert.Equal(heldBefore,
+                     sentence.Contains(". " + HeldKey + " is kept by a lease or a legal hold", StringComparison.Ordinal));
+        Assert.Equal(othersStep, sentence.EndsWith(" is kept by a lease or a legal hold: delete the other "
+                                                   + (left - 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                                   + " in the Azure portal.", StringComparison.Ordinal));
+        Assert.Equal(portalStep, sentence.Contains(" empty files stay: delete them in the Azure portal.", StringComparison.Ordinal));
+        Assert.Equal(portalStep || othersStep || !classified && !NoPortalStep.Contains(failure),
+                     sentence.Contains("Azure portal", StringComparison.Ordinal));
+        Assert.Equal(!classified && !NoPortalStep.Contains(failure), sentence.EndsWith(SeeHelp, StringComparison.Ordinal));
+        if (sentence.Contains("already gone", StringComparison.Ordinal))
+            Assert.True(notThere > 0);
+        if (notEmptied > 0 && failure != BlobUploadFailure.FeedSavedAgain)
+        {
+            Assert.Contains("Deleted 2 files from Blob Storage, but not 2 that couldn't be shown to be empty there", sentence);
+            Assert.DoesNotContain("already gone", sentence);
+        }
+        Assert.Equal(failure != BlobUploadFailure.None || notEmptied > 0, AppText.BlobDeleteIsWarning(outcome));
+    }
+
+    [Fact]
+    public void NotSet_gives_no_delete_sentence_and_no_warning()
+    {
+        Assert.Equal("", AppText.BlobDeleteSentence(BlobDeleteOutcome.NotSet));
+        Assert.False(AppText.BlobDeleteIsWarning(BlobDeleteOutcome.NotSet));
+        Assert.False(AppText.BlobDeleteIsWarning(BlobDeleteOutcome.NotSet with { Failure = BlobUploadFailure.Offline }));
+        Assert.False(AppText.BlobDeleteIsWarning(BlobDeleteOutcome.NotSet with { LeftElsewhere = 2 }));
+        Assert.Equal("Deleting from Blob Storage\u2026", AppText.BlobDeleting);
+    }
+
+    [Fact]
+    public void A_delete_success_counts_the_files_deleted_those_already_gone_or_says_none_was_known()
+    {
+        Assert.Equal("Deleted 1 file from Blob Storage.", AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.None, 1)));
+        Assert.Equal("Deleted 4 files from Blob Storage, 2 already gone.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.None, 4, 2)));
+        Assert.Equal("Its files were already gone from the upload link's container.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.None, 0, 6)));
+
+        BlobDeleteOutcome nothing = Deleted(BlobUploadFailure.None);
+        Assert.Equal(NoneKnown, AppText.BlobDeleteSentence(nothing));
+        Assert.False(AppText.BlobDeleteIsWarning(nothing));
+        Assert.DoesNotContain("gone", AppText.BlobDeleteSentence(nothing));
+    }
+
+    [Fact]
+    public void A_refusal_before_the_files_were_counted_claims_nothing_and_points_at_Help()
+    {
+        Assert.Equal("Test hasn't found the container private" + SeeHelp,
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.NotTestedPrivate, classified: false)));
+        Assert.Equal("The delete stopped as the application closed" + SeeHelp,
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Stopped, classified: false)));
+        Assert.Equal("The saved upload link can't be used (" + AppText.BlobLinkProblemText(BlobLinkProblem.NotHttps) + ")"
+                     + SeeHelp,
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.LinkUnusable, problem: BlobLinkProblem.NotHttps,
+                                                        classified: false)));
+        Assert.Equal("The saved feeds couldn't be read" + SeeHelp,
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.SavedFeedsUnreadable, classified: false)));
+        Assert.True(AppText.BlobDeleteIsWarning(Deleted(BlobUploadFailure.RecordNewer, classified: false)));
+    }
+
+    [Fact]
+    public void A_failure_after_the_count_names_the_proven_files_left_and_only_those_go_to_the_portal()
+    {
+        Assert.Equal("Deleted 4 files. " + FailedKey + " is kept by a lease or a legal hold, so 1 empty file stays.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.BlobLocked, 4, file: FailedKey, left: 1)));
+        Assert.Equal("Blob Storage couldn't be reached, so 3 empty files stay: delete them in the Azure portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, left: 3)));
+        Assert.Equal("Deleted 1 file. Blob Storage couldn't be reached, so 2 empty files stay: delete them in the Azure portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, 1, left: 2)));
+        Assert.Equal("The upload link can't delete (it needs the d right), so 2 empty files stay: delete them in the Azure "
+                     + "portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.MissingRights, left: 2)));
+        Assert.Equal("Deleted 6 files. Blob Storage couldn't take the delete.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.ServiceError, 6)));
+        Assert.Equal("Blob Storage was busy.", AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Busy, notThere: 1)));
+        Assert.Equal("The delete from Blob Storage couldn't be finished, so 1 empty file stays: delete it in the Azure portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.FileChanged, left: 1)));
+    }
+
+    [Fact]
+    public void A_hold_noted_before_a_later_failure_is_named_and_sends_nothing_to_the_portal()
+    {
+        Assert.Equal("Blob Storage couldn't be reached, so 2 empty files stay. " + HeldKey
+                     + " is kept by a lease or a legal hold: delete the other one in the Azure portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, file: FailedKey, left: 2)
+                                                with { Hold = BlobUploadFailure.BlobLocked, HeldFile = HeldKey, Held = 1 }));
+        Assert.Equal("Blob Storage couldn't be reached, so 6 empty files stay. " + HeldKey
+                     + " and 1 more are kept by a lease or a legal hold: delete the other 4 in the Azure portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, file: FailedKey, left: 6)
+                                                with { Hold = BlobUploadFailure.BlobLocked, HeldFile = HeldKey, Held = 2 }));
+        // A container's immutability policy keeps every file in it, so nothing goes to the portal
+        Assert.Equal("Deleted 1 file. The delete stopped as the application closed, so 3 empty files stay. The container's "
+                     + "immutability policy doesn't allow deletes.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Stopped, 1, left: 3)
+                                                with { Hold = BlobUploadFailure.ContainerLocked, HeldFile = HeldKey, Held = 1 }));
+        Assert.Equal("Blob Storage couldn't be reached, so 4 empty files stay. The container's immutability policy doesn't "
+                     + "allow deletes.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, file: FailedKey, left: 4)
+                                                with { Hold = BlobUploadFailure.ContainerLocked, HeldFile = HeldKey, Held = 2 }));
+        // The hold that ended the run is already its failure, so it isn't named twice
+        Assert.Equal("Deleted 4 files. " + FailedKey + " is kept by a lease or a legal hold, so 1 empty file stays.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.BlobLocked, 4, file: FailedKey, left: 1)
+                                                with { Hold = BlobUploadFailure.BlobLocked, HeldFile = FailedKey, Held = 1 }));
+    }
+
+    [Fact]
+    public void A_feed_saved_again_keeps_its_files_and_says_so()
+    {
+        string again = AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.FeedSavedAgain, classified: false));
+        Assert.Equal("Its files weren't deleted from Blob Storage, because the feed was saved again.", again);
+        Assert.DoesNotContain("portal", again);
+        Assert.True(AppText.BlobDeleteIsWarning(Deleted(BlobUploadFailure.FeedSavedAgain, classified: false)));
+    }
+
+    [Fact]
+    public void Files_not_shown_empty_are_counted_as_not_deleted_and_never_sent_to_the_portal()
+    {
+        BlobDeleteOutcome alone = Deleted(BlobUploadFailure.None, 0, 4) with { NotEmptied = 2 };
+        Assert.Equal("2 files weren't deleted from Blob Storage, as they couldn't be shown to be empty there: see Help "
+                     + "before you delete them.",
+                     AppText.BlobDeleteSentence(alone));
+        Assert.True(AppText.BlobDeleteIsWarning(alone));
+        Assert.Equal("1 file wasn't deleted from Blob Storage, as it couldn't be shown to be empty there: see Help before "
+                     + "you delete it.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.None) with { NotEmptied = 1 }));
+
+        BlobDeleteOutcome both = Deleted(BlobUploadFailure.None, 4, 1) with { NotEmptied = 2 };
+        Assert.Equal("Deleted 4 files from Blob Storage, but not 2 that couldn't be shown to be empty there: see Help before "
+                     + "you delete them.",
+                     AppText.BlobDeleteSentence(both));
+        Assert.True(AppText.BlobDeleteIsWarning(both));
+        Assert.Equal("Deleted 1 file from Blob Storage, but not 1 that couldn't be shown to be empty there: see Help before "
+                     + "you delete it.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.None, 1) with { NotEmptied = 1 }));
+
+        Assert.Equal("2 files weren't deleted from Blob Storage, as they couldn't be shown to be empty there. Blob Storage "
+                     + "couldn't be reached, so 3 empty files stay: delete them in the Azure portal.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, left: 3) with { NotEmptied = 2 }));
+        Assert.Equal("Deleted 1 file from Blob Storage, but not 2 that couldn't be shown to be empty there. The upload link "
+                     + "can't delete (it needs the d right).",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.MissingRights, 1) with { NotEmptied = 2 }));
+        Assert.Equal("Deleted 3 files from Blob Storage, but not 2 that couldn't be shown to be empty there. The upload "
+                     + "record couldn't be saved.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.RecordSaveFailed, 3) with { NotEmptied = 2 }));
+    }
+
+    [Fact]
+    public void A_record_that_couldnt_be_saved_still_counts_the_deleted_files()
+    {
+        string sentence = AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.RecordSaveFailed, 3));
+        Assert.Equal("Deleted 3 files from Blob Storage, but the upload record couldn't be saved.", sentence);
+        Assert.DoesNotContain("stay", sentence);
+        Assert.True(AppText.BlobDeleteIsWarning(Deleted(BlobUploadFailure.RecordSaveFailed, 3)));
+        Assert.Equal("Its files were already gone from the upload link's container, but the upload record couldn't be saved.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.RecordSaveFailed, 0, 2)));
+        Assert.Equal("Deleted 3 files from Blob Storage, 1 already gone, but the upload record couldn't be saved.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.RecordSaveFailed, 3, 1)));
+    }
+
+    [Fact]
+    public void Files_left_under_another_container_are_counted_neutrally_and_warn_even_after_a_clean_delete()
+    {
+        BlobDeleteOutcome two = Deleted(BlobUploadFailure.None, 4) with { LeftElsewhere = 2 };
+        Assert.Equal("Deleted 4 files from Blob Storage. 2 of its files are in a container the upload link named before.",
+                     AppText.BlobDeleteSentence(two));
+        Assert.True(AppText.BlobDeleteIsWarning(two));
+        Assert.Equal(NoneKnown + " 1 of its files is in a container the upload link named before.",
+                     AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.None) with { LeftElsewhere = 1 }));
+        Assert.EndsWith(" 1 of its files is in a container the upload link named before.",
+                        AppText.BlobDeleteSentence(Deleted(BlobUploadFailure.Offline, left: 1) with { LeftElsewhere = 1 }));
+        Assert.DoesNotContain("there.", AppText.BlobDeleteSentence(two));
+        Assert.False(AppText.BlobDeleteIsWarning(Deleted(BlobUploadFailure.None, 4)));
+    }
+
+    [Fact]
+    public void The_remove_body_tells_the_truth_about_the_blobs()
+    {
+        string plain = AppText.RemoveSavedFeedBody(FeedKind.Aws);
+        Assert.Equal(plain, AppText.RemoveSavedFeedBody(FeedKind.Aws, retired: true, hasUploadLink: false));
+        Assert.DoesNotContain("Blob Storage", plain);
+
+        string retired = AppText.RemoveSavedFeedBody(FeedKind.Aws, retired: true, hasUploadLink: true);
+        Assert.StartsWith("Its files whose empty versions reached the Blob Storage container are deleted from it, the "
+                          + "FortiGate and ModSecurity copies alike.", retired);
+        Assert.Contains("The files on this computer stay as they are and its change history is kept.", retired);
+        Assert.Contains(" saves it again. ", retired);
+        Assert.Contains("remove it only once your firewalls have fetched its empty files.", retired);
+        Assert.EndsWith("First take out any ModSecurity rule that reads one of its lists: a missing list stops the web "
+                        + "server's next reload.", retired);
+
+        string live = AppText.RemoveSavedFeedBody(FeedKind.Aws, retired: false, hasUploadLink: true);
+        Assert.Contains("on this computer and in the Blob Storage container, where a firewall keeps reading the last list",
+                        live);
+        Assert.Contains("retire it first; Remove then deletes them from the container.", live);
+        Assert.Contains("Its change history is kept.", live);
+        Assert.Equal("Nothing was removed \u2014 the AS1 feed changed since the list was read", AppText.SavedFeedRemoveChanged("AS1"));
     }
 }

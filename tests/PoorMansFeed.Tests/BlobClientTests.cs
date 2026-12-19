@@ -706,6 +706,160 @@ public sealed class BlobClientTests : IDisposable
         Assert.All(ours, line => Assert.DoesNotContain("?", line, StringComparison.Ordinal));
     }
 
+    // ---------- Delete ----------
+
+    [Fact]
+    public async Task A_delete_sends_no_body_to_the_blob_url_with_exactly_the_delete_headers()
+    {
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobUploadLink link = Link();
+
+        BlobRequestFailure result = await Client().DeleteAsync(link, BlobPath, CancellationToken.None);
+
+        Assert.Equal(BlobRequestFailure.None, result);
+        Assert.Equal(1, _handler.Calls);
+        Assert.Equal(HttpMethod.Delete, _handler.Methods[0]);
+        Assert.Equal(link.BlobUri(BlobPath).AbsoluteUri, _handler.RequestedUris[0].AbsoluteUri);
+        Assert.StartsWith("https://pmfsentinel.blob.core.windows.net/feeds/fortigate/AS13335_ipv4.txt?",
+            _handler.RequestedUris[0].AbsoluteUri, StringComparison.Ordinal);
+        Assert.Null(_handler.Bodies[0]);
+        IReadOnlyDictionary<string, string> headers = _handler.Headers[0];
+        Assert.Equal("include", headers["x-ms-delete-snapshots"]);
+        Assert.Equal("2026-04-06", headers["x-ms-version"]);
+        Assert.Equal("pmf-test/1.0", _handler.UserAgents[0]);
+        Assert.Equal(
+            new[] { "User-Agent", "x-ms-delete-snapshots", "x-ms-version" },
+            headers.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray());
+        Assert.All(headers.Values, value => Assert.DoesNotContain("c2VudGluZWwtc2lnbmF0dXJl", value, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(202, true, BlobRequestFailure.None)]
+    [InlineData(200, true, BlobRequestFailure.ServiceError)]
+    [InlineData(201, true, BlobRequestFailure.ServiceError)]
+    [InlineData(204, true, BlobRequestFailure.ServiceError)]
+    [InlineData(400, true, BlobRequestFailure.ServiceError)]
+    [InlineData(401, true, BlobRequestFailure.Refused)]
+    [InlineData(403, true, BlobRequestFailure.Refused)]
+    [InlineData(404, true, BlobRequestFailure.NotFound)]
+    [InlineData(409, true, BlobRequestFailure.BlobLocked)]
+    [InlineData(412, true, BlobRequestFailure.BlobLocked)]
+    [InlineData(502, true, BlobRequestFailure.ServiceError)]
+    [InlineData(202, false, BlobRequestFailure.ServiceError)]
+    [InlineData(403, false, BlobRequestFailure.ServiceError)]
+    [InlineData(404, false, BlobRequestFailure.ServiceError)]
+    [InlineData(409, false, BlobRequestFailure.ServiceError)]
+    [InlineData(307, true, BlobRequestFailure.ServiceError)]
+    [InlineData(307, false, BlobRequestFailure.ServiceError)]
+    [InlineData(429, false, BlobRequestFailure.Busy)]
+    [InlineData(500, false, BlobRequestFailure.Busy)]
+    [InlineData(503, true, BlobRequestFailure.Busy)]
+    public async Task A_delete_maps_each_status_and_needs_the_service_header_outside_busy_and_redirects(
+        int status, bool marked, BlobRequestFailure expected)
+    {
+        _respond = request => marked ? Service(request, (HttpStatusCode)status) : Answer(request, (HttpStatusCode)status);
+
+        Assert.Equal(expected, await Client().DeleteAsync(Link(), BlobPath, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(404, "BlobNotFound", BlobRequestFailure.NotFound)]
+    [InlineData(404, "ContainerNotFound", BlobRequestFailure.NotFound)]
+    [InlineData(403, "AuthorizationPermissionMismatch", BlobRequestFailure.MissingRights)]
+    [InlineData(403, "AuthenticationFailed", BlobRequestFailure.Refused)]
+    [InlineData(403, "AuthorizationFailure", BlobRequestFailure.Refused)]
+    [InlineData(403, "KeyBasedAuthenticationNotPermitted", BlobRequestFailure.SharedKeyDisabled)]
+    [InlineData(409, "ContainerHasLegalHold", BlobRequestFailure.ContainerLocked)]
+    [InlineData(409, "ContainerImmutabilityPolicyLocked", BlobRequestFailure.ContainerLocked)]
+    [InlineData(409, "BlobImmutableDueToPolicy", BlobRequestFailure.BlobLocked)]
+    [InlineData(409, "BlobImmutableDueToLegalHold", BlobRequestFailure.BlobLocked)]
+    [InlineData(409, "SnapshotsPresent", BlobRequestFailure.BlobLocked)]
+    [InlineData(412, "LeaseIdMissing", BlobRequestFailure.BlobLocked)]
+    [InlineData(412, "LeaseIdMismatchWithBlobOperation", BlobRequestFailure.BlobLocked)]
+    public async Task A_delete_code_refines_its_answer_and_any_404_is_NotFound(int status, string code, BlobRequestFailure expected)
+    {
+        _respond = request => Coded(request, (HttpStatusCode)status, code);
+        Assert.Equal(expected, await Client().DeleteAsync(Link(), BlobPath, CancellationToken.None));
+
+        _respond = request => Service(request, (HttpStatusCode)status, ErrorXml(code));
+        Assert.Equal(expected, await Client().DeleteAsync(Link(), BlobPath, CancellationToken.None));
+    }
+
+    [Theory]
+    [MemberData(nameof(NetworkFailures))]
+    public async Task A_delete_that_fails_on_the_network_or_times_out_is_Offline(Exception failure)
+    {
+        _respond = _ => throw failure;
+
+        Assert.Equal(BlobRequestFailure.Offline, await Client().DeleteAsync(Link(), BlobPath, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_delete_ends_on_its_request_budget_and_lets_only_the_callers_cancel_escape()
+    {
+        using var http = new HttpClient(new HangingHandler()) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new BlobClient(http, new CoreOptions { BlobRequestTimeoutSeconds = 1 });
+        Assert.Equal(BlobRequestFailure.Offline,
+            await client.DeleteAsync(Link(), BlobPath, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        using var cancel = new CancellationTokenSource();
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => client.DeleteAsync(Link(), BlobPath, cancel.Token).WaitAsync(TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task A_delete_never_traces_the_url_the_path_or_the_sas()
+    {
+        var listener = new RecordingTraceListener();
+        Trace.Listeners.Add(listener);
+        try
+        {
+            foreach (Func<HttpRequestMessage, HttpResponseMessage> respond in new Func<HttpRequestMessage, HttpResponseMessage>[]
+            {
+                request => Coded(request, HttpStatusCode.Forbidden, "AuthorizationPermissionMismatch"),
+                request => Service(request, HttpStatusCode.Forbidden, ErrorXml("sig=" + Signature + "?x")),
+                request => Service(request, HttpStatusCode.Conflict, ErrorXml(LinkText)),
+                request => Coded(request, HttpStatusCode.PreconditionFailed, "LeaseIdMissing"),
+                request => Answer(request, HttpStatusCode.Forbidden),
+                request => Answer(request, HttpStatusCode.Found),
+                request => Service(request, HttpStatusCode.NotFound),
+                _ => new HttpResponseMessage(HttpStatusCode.Accepted)
+                {
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Delete, "https://other.blob.core.windows.net/feeds/x?sig=1"),
+                },
+                _ => throw new HttpRequestException("failed for " + LinkText),
+                _ => throw new IOException("failed for " + LinkText),
+                _ => throw new TaskCanceledException("failed for " + LinkText),
+            })
+            {
+                _respond = respond;
+                await Client().DeleteAsync(Link(), BlobPath, CancellationToken.None);
+            }
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+        }
+
+        string traced = listener.Text;
+        Assert.Contains("The Blob Storage delete failed with HTTP 403.", traced, StringComparison.Ordinal);
+        Assert.Contains("The Blob Storage delete failed with HTTP 412.", traced, StringComparison.Ordinal);
+        Assert.Contains("The Blob Storage delete's answer had no storage service request id (HTTP 403).", traced, StringComparison.Ordinal);
+        Assert.Contains("The Blob Storage delete was answered by another host, so the answer was not read.", traced, StringComparison.Ordinal);
+        Assert.DoesNotContain("sig=", traced, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("c2VudGluZWwtc2lnbmF0dXJl", traced, StringComparison.Ordinal);
+        Assert.DoesNotContain("pmfsentinel", traced, StringComparison.Ordinal);
+        Assert.DoesNotContain("AS13335", traced, StringComparison.Ordinal);
+        string[] ours = traced.Split('\n').Where(line => line.Contains("Blob Storage delete", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(ours);
+        Assert.All(ours, line =>
+        {
+            Assert.DoesNotContain("?", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("AuthorizationPermissionMismatch", line, StringComparison.Ordinal);
+        });
+    }
+
     /// <summary>Records whether anything asked for the body; with fails set, the read throws.</summary>
     private sealed class WatchedContent(bool fails) : HttpContent
     {

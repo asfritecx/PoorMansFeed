@@ -1060,7 +1060,7 @@ public sealed class FeedRefresherTests
         public Task StopWritesAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task<HistoryRead> SearchHistoryAsync(HistoryQuery query, int limit, CancellationToken ct) => throw new NotSupportedException();
         public Task<HistoryState> ClearHistoryAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<SavedFeedsFailure> RemoveSavedFeedAsync(string key, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SavedFeedRemoval> RemoveSavedFeedAsync(string key, bool retired, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class FakeIpInfo(Log log, FakeRecords records) : IIpInfoService

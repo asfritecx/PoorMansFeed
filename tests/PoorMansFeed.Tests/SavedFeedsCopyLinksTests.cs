@@ -8,7 +8,8 @@ using static PoorMansFeed.Tests.SavedFeedsTextTests;
 namespace PoorMansFeed.Tests;
 
 /// <summary>
-/// Copy links on a saved feed's row: the read link's SAS goes to the clipboard and into no line or row.
+/// Copy links on a saved feed's row: a dialog lists the links, the read link's SAS goes only to the clipboard through a
+/// row's Copy, and into no line, row, prompt or model text.
 /// </summary>
 public sealed class SavedFeedsCopyLinksTests : IDisposable
 {
@@ -24,6 +25,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
     private readonly ExportTempFolder _folder = new();
     private readonly FakeBlobPublisher _blob = new() { CurrentContainer = ContainerUri(), Uploaded = true };
     private string _readLink = ReadLink;
+    private Action? _onSettings;
 
     public SavedFeedsCopyLinksTests() => _gate.SetStarted(true);
 
@@ -45,7 +47,11 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
     {
         _feeds.Saved = new SavedFeedsRead(true, [feed]);
         var vm = new SavedFeedsViewModel(_feeds, _ui, _gate, _time, blob: withBlob ? _blob : null,
-            settings: () => new UserSettings { BlobReadLink = _readLink, ExportFolder = _folder.Folder },
+            settings: () =>
+            {
+                _onSettings?.Invoke();
+                return new UserSettings { BlobReadLink = _readLink, ExportFolder = _folder.Folder };
+            },
             defaultExportFolder: _folder.Folder);
         await vm.ActivateAsync();
         return (vm, vm.Feeds.Single());
@@ -59,12 +65,16 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         return vm;
     }
 
-    // Every text the page and its rows show, read by reflection, so a new property is swept too
-    private static void AssertNoSas(SavedFeedsViewModel vm)
+    // Every text the page, its rows and each dialog's prompt, model and rows show, read by reflection, so a new
+    // property is swept too
+    private void AssertNoSas(SavedFeedsViewModel vm)
     {
-        IEnumerable<object> shown = [vm, .. vm.Feeds];
+        List<object> shown = [vm, .. vm.Feeds];
+        foreach (CopyLinksPrompt prompt in _ui.CopyLinksPrompts)
+            shown.AddRange([prompt, new CopyLinksModel(prompt, _ => Task.CompletedTask), .. prompt.Rows]);
         foreach (object item in shown)
         {
+            Assert.DoesNotContain("sig=", item.ToString() ?? "", StringComparison.Ordinal);
             foreach (PropertyInfo property in item.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
                          .Where(property => property.PropertyType == typeof(string)))
             {
@@ -73,6 +83,16 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
                     $"{item.GetType().Name}.{property.Name} holds the read link's signature.");
             }
         }
+    }
+
+    private static string Link(string key) => BlobLinks.ConnectorLink(BlobLinks.CheckReadLink(ReadLink, Now).Link!, key);
+
+    private CopyLinksPrompt Shown() => Assert.Single(_ui.CopyLinksPrompts);
+
+    private void AssertNothingShown()
+    {
+        Assert.Empty(_ui.CopyLinksPrompts);
+        Assert.Null(_ui.ClipboardText);
     }
 
     private void WriteFile(string key)
@@ -95,7 +115,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         Assert.Equal(AppText.CopyLinksNoReadLink, vm.ActionText);
         Assert.Contains(AppText.SetReadLink + " under Blob Storage on the Publishing tab of Settings", vm.ActionText);
         Assert.True(vm.IsActionWarning);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
         Assert.Equal(0, _blob.CompareCalls);
     }
 
@@ -106,9 +126,9 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         SavedFeedsViewModel vm = await PressAsync(Live());
 
         Assert.Equal(AppText.CopyLinksReadLinkRefused(BlobLinks.CheckReadLink(_readLink, Now).Problem), vm.ActionText);
-        Assert.StartsWith("The links couldn't be copied. The saved read link can't be used: it", vm.ActionText);
+        Assert.StartsWith("The links couldn't be shown. The saved read link can't be used: it", vm.ActionText);
         Assert.True(vm.IsActionWarning);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
         Assert.Equal(0, _blob.CompareCalls);
     }
 
@@ -120,7 +140,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
 
         Assert.Equal(AppText.CopyLinksSameAsUploadLink, vm.ActionText);
         Assert.True(vm.IsActionWarning);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
         Assert.Equal(1, _blob.CompareCalls);
     }
 
@@ -133,7 +153,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         Assert.Equal(AppText.CopyLinksUntested, vm.ActionText);
         Assert.Contains("press Test under Blob Storage on the Publishing tab of Settings first", vm.ActionText);
         Assert.True(vm.IsActionWarning);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
     }
 
     [Fact]
@@ -143,7 +163,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
 
         Assert.Equal(AppText.CopyLinksNoFortiGateFile("AS64500"), vm.ActionText);
         Assert.True(vm.IsActionWarning);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
     }
 
     [Fact]
@@ -155,37 +175,113 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         WriteFile("modsecurity/AS64501_ipv4.txt");
         vm = await PressAsync(Feed("AS64501", FeedKind.Asn, Pick(asn: "AS64501"), retired: true));
         Assert.Equal(AppText.CopyLinksNoFortiGateFile("AS64501"), vm.ActionText);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
     }
 
     [Fact]
-    public async Task A_copy_that_throws_gives_the_failure_line()
+    public void Every_refusal_says_the_links_couldnt_be_shown()
     {
-        _ui.FailClipboard = true;
+        Assert.Equal("The links couldn't be shown: no read link is saved. Set one with " + AppText.SetReadLink
+                     + " under Blob Storage on the Publishing tab of Settings.", AppText.CopyLinksNoReadLink);
+        Assert.StartsWith("The links couldn't be shown. The saved read link can't be used: ",
+                          AppText.CopyLinksReadLinkRefused(BlobLinkProblem.NotHttps));
+        Assert.Equal("The links couldn't be shown: the saved read link is the saved upload link, which can write.",
+                     AppText.CopyLinksSameAsUploadLink);
+        Assert.Equal("The links couldn't be shown: press Test under Blob Storage on the Publishing tab of Settings first, "
+                     + "so the read link can be told apart from the upload link.", AppText.CopyLinksUntested);
+        Assert.Equal("The links couldn't be shown: AS1 has no FortiGate file to link to.",
+                     AppText.CopyLinksNoFortiGateFile("AS1"));
+    }
+
+    [Fact]
+    public async Task A_gate_held_between_the_press_and_the_show_gives_the_busy_line_and_shows_nothing()
+    {
+        IDisposable? hold = null;
+        _onSettings = () => hold ??= _gate.Hold();
+        try
+        {
+            SavedFeedsViewModel vm = await PressAsync(Live());
+
+            Assert.NotNull(hold);
+            Assert.Equal(AppText.CopyLinksBusy, vm.ActionText);
+            Assert.True(vm.IsActionWarning);
+            AssertNothingShown();
+        }
+        finally
+        {
+            hold?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task A_close_between_the_press_and_the_show_shows_nothing()
+    {
+        (SavedFeedsViewModel vm, SavedFeedRow row) = await ActiveAsync(Live());
+        string before = vm.ActionText;
+        _onSettings = () => _ = vm.StopForCloseAsync();
+
+        await vm.CopyLinksCommand.ExecuteAsync(row);
+
+        AssertNothingShown();
+        Assert.Equal(before, vm.ActionText);
+        Assert.False(_gate.IsHeld);
+    }
+
+    [Fact]
+    public async Task A_dialog_that_fails_to_show_gives_the_failure_line_and_copies_nothing()
+    {
+        _ui.CopyLinksAnswer = _ => throw new InvalidOperationException("no window");
         SavedFeedsViewModel vm = await PressAsync(Live());
 
         Assert.Equal(AppText.CopyLinksFailed, vm.ActionText);
         Assert.True(vm.IsActionWarning);
+        Assert.Null(_ui.ClipboardText);
+        Assert.False(_gate.IsHeld);
     }
 
-    // ---- the links ----
+    // ---- the dialog ----
 
     [Fact]
-    public async Task A_live_feed_copies_its_FortiGate_proof_files_sorted_one_per_line_with_LF()
+    public async Task A_live_feed_shows_its_FortiGate_proof_files_sorted_and_copies_nothing_until_a_row_is_pressed()
     {
+        bool heldWhileOpen = false;
+        _ui.CopyLinksAnswer = _ =>
+        {
+            heldWhileOpen = _gate.IsHeld;
+            return Task.CompletedTask;
+        };
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        BlobReadLink link = BlobLinks.CheckReadLink(ReadLink, Now).Link!;
-        Assert.Equal(BlobLinks.ConnectorLink(link, "fortigate/AS64500_ipv4.txt") + "\n"
-                     + BlobLinks.ConnectorLink(link, "fortigate/AS64500_ipv6.txt"), _ui.ClipboardText);
-        Assert.DoesNotContain("\r", _ui.ClipboardText);
-        Assert.Contains("sig=SENTINEL", _ui.ClipboardText);
-        Assert.Equal("Copied 2 links for AS64500", vm.ActionText);
+        CopyLinksPrompt prompt = Shown();
+        Assert.Equal("AS64500", prompt.FeedName);
+        Assert.Equal(["fortigate/AS64500_ipv4.txt", "fortigate/AS64500_ipv6.txt"], prompt.Rows.Select(row => row.KeyText));
+        Assert.Equal([Link("fortigate/AS64500_ipv4.txt"), Link("fortigate/AS64500_ipv6.txt")],
+            prompt.Rows.Select(row => row.Link));
+        Assert.Equal([Container + "/fortigate/AS64500_ipv4.txt", Container + "/fortigate/AS64500_ipv6.txt"],
+            prompt.Rows.Select(row => row.TooltipText));
+        Assert.Equal("", prompt.CautionText);
+        Assert.False(prompt.IsCautionWarning);
+        Assert.Null(_ui.ClipboardText);
+        Assert.True(heldWhileOpen);
+        Assert.False(_gate.IsHeld);
+        Assert.Equal("Showed 2 links for AS64500", vm.ActionText);
         Assert.False(vm.IsActionWarning);
     }
 
     [Fact]
-    public async Task A_retired_feed_copies_only_its_FortiGate_files_that_exist()
+    public async Task A_rows_Copy_while_the_dialog_is_open_puts_that_one_whole_link_on_the_clipboard()
+    {
+        _ui.CopyLinksAnswer = prompt => new CopyLinksModel(prompt, _ui.CopyTextAsync).CopyCommand.ExecuteAsync(prompt.Rows[1]);
+        SavedFeedsViewModel vm = await PressAsync(Live());
+
+        Assert.Equal(Link("fortigate/AS64500_ipv6.txt"), _ui.ClipboardText);
+        Assert.Contains("sig=SENTINEL", _ui.ClipboardText);
+        Assert.DoesNotContain("\n", _ui.ClipboardText);
+        Assert.Equal("Showed 2 links for AS64500", vm.ActionText);
+    }
+
+    [Fact]
+    public async Task A_retired_feed_shows_only_its_FortiGate_files_that_exist()
     {
         WriteFile("fortigate/AS64500_ipv4.txt");
         WriteFile("fortigate/AS64500.txt");
@@ -193,19 +289,18 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         SavedFeed retired = Feed("AS64500", FeedKind.Asn, Pick(asn: "AS64500"), retired: true);
         SavedFeedsViewModel vm = await PressAsync(retired);
 
-        BlobReadLink link = BlobLinks.CheckReadLink(ReadLink, Now).Link!;
-        Assert.Equal(BlobLinks.ConnectorLink(link, "fortigate/AS64500_ipv4.txt") + "\n"
-                     + BlobLinks.ConnectorLink(link, "fortigate/AS64500.txt"), _ui.ClipboardText);
-        Assert.Equal("Copied 2 links for AS64500", vm.ActionText);
+        Assert.Equal([Link("fortigate/AS64500_ipv4.txt"), Link("fortigate/AS64500.txt")], Shown().Rows.Select(row => row.Link));
+        Assert.Null(_ui.ClipboardText);
+        Assert.Equal("Showed 2 links for AS64500", vm.ActionText);
     }
 
     [Fact]
-    public async Task One_file_copies_one_link()
+    public async Task One_file_shows_one_link()
     {
         SavedFeedsViewModel vm = await PressAsync(Live("AS64500", "fortigate/AS64500.txt"));
 
-        Assert.DoesNotContain("\n", _ui.ClipboardText);
-        Assert.Equal("Copied 1 link for AS64500", vm.ActionText);
+        Assert.Equal("fortigate/AS64500.txt", Assert.Single(Shown().Rows).KeyText);
+        Assert.Equal("Showed 1 link for AS64500", vm.ActionText);
     }
 
     // ---- cautions, one at a time ----
@@ -217,8 +312,12 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         Assert.NotNull(BlobLinks.CheckReadLink(_readLink, Now).Link);
         SavedFeedsViewModel vm = await PressAsync(Live("AS64500", "fortigate/AS64500.txt"));
 
-        Assert.True(_ui.ClipboardText!.Length > BlobLinks.ConnectorLinkMaxLength);
-        Assert.Equal("Copied 1 link for AS64500. 1 link is longer than the 511 characters a FortiGate accepts.",
+        CopyLinksRow row = Assert.Single(Shown().Rows);
+        Assert.True(row.IsTooLong);
+        Assert.EndsWith(AppText.Dash + "too long for a FortiGate", row.DetailText);
+        Assert.Equal("1 link is longer than the 511 characters a FortiGate accepts.", Shown().CautionText);
+        Assert.True(Shown().IsCautionWarning);
+        Assert.Equal("Showed 1 link for AS64500. 1 link is longer than the 511 characters a FortiGate accepts.",
             vm.ActionText);
         Assert.True(vm.IsActionWarning);
     }
@@ -229,10 +328,10 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         _blob.CurrentContainer = "https://acct.blob.core.windows.net/other";
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. The read link is for another container than the upload link's.",
+        Assert.Equal("The read link is for another container than the upload link's.", Shown().CautionText);
+        Assert.Equal("Showed 2 links for AS64500. The read link is for another container than the upload link's.",
             vm.ActionText);
         Assert.True(vm.IsActionWarning);
-        Assert.NotNull(_ui.ClipboardText);
     }
 
     [Fact]
@@ -242,7 +341,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         _blob.CurrentContainer = null;
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. No upload link is saved.", vm.ActionText);
+        Assert.Equal("Showed 2 links for AS64500. No upload link is saved.", vm.ActionText);
         Assert.True(vm.IsActionWarning);
     }
 
@@ -252,7 +351,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         _blob.CurrentContainer = null;
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. The upload link hasn't passed a Test, so nothing is uploaded yet.",
+        Assert.Equal("Showed 2 links for AS64500. The upload link hasn't passed a Test, so nothing is uploaded yet.",
             vm.ActionText);
         Assert.True(vm.IsActionWarning);
     }
@@ -263,7 +362,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         _blob.UploadedKeys = [(Container, "fortigate/AS64500_ipv4.txt"), (Container + "x", "fortigate/AS64500_ipv6.txt")];
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. 1 file hasn't been uploaded to that container yet.", vm.ActionText);
+        Assert.Equal("Showed 2 links for AS64500. 1 file hasn't been uploaded to that container yet.", vm.ActionText);
     }
 
     [Fact]
@@ -273,7 +372,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         _blob.UploadedKeys = [(Container, "fortigate/AS64500_ipv4.txt"), (Container, "fortigate/AS64500_ipv6.txt")];
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. The read link is for another container than the upload link's.",
+        Assert.Equal("Showed 2 links for AS64500. The read link is for another container than the upload link's.",
             vm.ActionText);
     }
 
@@ -283,21 +382,23 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
         _blob.Uploaded = false;
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. 2 files haven't been uploaded to that container yet.", vm.ActionText);
+        Assert.Equal("Showed 2 links for AS64500. 2 files haven't been uploaded to that container yet.", vm.ActionText);
         Assert.True(vm.IsActionWarning);
     }
 
     [Fact]
-    public async Task Every_caution_at_once_keeps_the_count_first()
+    public async Task Every_caution_at_once_keeps_the_count_first_and_the_dialog_gets_the_same_sentences()
     {
         _readLink = Container + "?sv=2026-04-06&sr=c&sp=r&se=2099-01-01&rscd=" + new string('a', 420) + "&sig=SENTINEL";
         _blob.CurrentContainer = "https://acct.blob.core.windows.net/other";
         _blob.Uploaded = false;
         SavedFeedsViewModel vm = await PressAsync(Live());
 
-        Assert.Equal("Copied 2 links for AS64500. 2 links are longer than the 511 characters a FortiGate accepts. The "
-                     + "read link is for another container than the upload link's. 2 files haven't been uploaded to that "
-                     + "container yet.", vm.ActionText);
+        const string Cautions = "2 links are longer than the 511 characters a FortiGate accepts. The read link is for "
+                                + "another container than the upload link's. 2 files haven't been uploaded to that "
+                                + "container yet.";
+        Assert.Equal("Showed 2 links for AS64500. " + Cautions, vm.ActionText);
+        Assert.Equal(Cautions, Shown().CautionText);
         Assert.True(vm.IsActionWarning);
     }
 
@@ -306,8 +407,8 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
     {
         SavedFeedsViewModel vm = await PressAsync(Live(), withBlob: false);
 
-        Assert.Equal("Copied 2 links for AS64500. No upload link is saved.", vm.ActionText);
-        Assert.NotNull(_ui.ClipboardText);
+        Assert.Equal("Showed 2 links for AS64500. No upload link is saved.", vm.ActionText);
+        Assert.Equal(2, Shown().Rows.Count);
     }
 
     // ---- gating ----
@@ -320,7 +421,7 @@ public sealed class SavedFeedsCopyLinksTests : IDisposable
             await vm.CopyLinksCommand.ExecuteAsync(row);
 
         Assert.Equal(AppText.CopyLinksBusy, vm.ActionText);
-        Assert.Null(_ui.ClipboardText);
+        AssertNothingShown();
     }
 
     [Fact]

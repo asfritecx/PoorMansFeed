@@ -27,6 +27,7 @@ public sealed class BlobPublisherTests : IDisposable
     private readonly FakeIpInfoService _ipinfo;
     private readonly InMemorySecretStore _links = new();
     private readonly FakeBlobUploadRecords _records = new();
+    private readonly RecordingRecords _saved = new() { Saved = new SavedFeedsRead(true, []) };
     private readonly StubHttpHandler _handler;
     private readonly HoldingHandler _holding;
     private readonly HttpClient _http;
@@ -37,6 +38,7 @@ public sealed class BlobPublisherTests : IDisposable
         _ipinfo = new FakeIpInfoService
         {
             Settings = new UserSettings { ExportFolder = Path.Combine(_temp.Path, "exports"), WriteFortigateFeeds = true },
+            Records = _saved,
         };
         _handler = new StubHttpHandler((request, _) => _respond(request));
         _holding = new HoldingHandler(_handler);
@@ -2736,6 +2738,717 @@ public sealed class BlobPublisherTests : IDisposable
         _records.Record = _records.Record.WithCurrent(null);
         using (publisher.HoldForClose())
             Assert.Equal(BlobReadLinkMatch.Untested, publisher.CompareWithUploadLink(ReadLink(PolicyReadText)));
+    }
+
+    // ---------- Deleting a retired feed's blobs ----------
+
+    private const string DeleteLinkText = Container + "?sv=2026-04-06&sr=c&sp=cwd&se=2027-06-01T00:00:00Z&sig=" + Signature;
+    private const string Ipv4Combined = "fortigate/AS13335.txt";
+    private const string Other = "fortigate/AS15169_ipv4.txt";
+
+    private static readonly string[] AsnKeys =
+    [
+        "fortigate/AS13335_ipv4.txt", "fortigate/AS13335_ipv6.txt", "fortigate/AS13335.txt",
+        "modsecurity/AS13335_ipv4.txt", "modsecurity/AS13335_ipv6.txt", "modsecurity/AS13335.txt",
+    ];
+
+    private static SavedFeed RetiredFeed(string key = "AS13335", FeedKind kind = FeedKind.Asn) =>
+        new(key, kind, Pick, Now, null, true);
+
+    /// <summary>A link that can delete saved, and its container tested as given.</summary>
+    private void ReadyToDelete(string text = DeleteLinkText, BlobContainerAccess access = BlobContainerAccess.Private,
+                               IReadOnlyList<string>? toEmpty = null, params (string Key, string Hash, DateTimeOffset At)[] blobs)
+    {
+        SaveLink(text);
+        _records.Record = BlobUploadRecord.Empty.WithCurrent(Identity(text))
+            .With(new BlobTarget(Container, access, Now, Now, Blobs(blobs), toEmpty ?? []));
+    }
+
+    /// <summary>Each key's local file written header-only, with the record entry its upload would have left.</summary>
+    private (string Key, string Hash, DateTimeOffset At)[] Proven(params string[] keys)
+    {
+        foreach (string key in keys)
+            Write(key, Retired);
+        return [.. keys.Select(key => (key, Hash(Retired), Now))];
+    }
+
+    private static IEnumerable<string> Deletes(IEnumerable<string> keys) => keys.Select(key => "DELETE " + key + "?");
+
+    private static bool IsDeleteOf(HttpRequestMessage request, string key) =>
+        request.Method == HttpMethod.Delete && request.RequestUri!.AbsolutePath.EndsWith("/feeds/" + key, StringComparison.Ordinal);
+
+    [Fact]
+    public async Task A_retired_feed_deletes_every_proven_name_in_both_folders_and_forgets_each()
+    {
+        ReadyToDelete(blobs: [.. Proven(AsnKeys), (Other, Hash(Feed("8.8.8.0/24")), Now)]);
+        _respond = request => IsDeleteOf(request, Ipv6) ? Service(request, HttpStatusCode.NotFound) : Service(request, HttpStatusCode.Accepted);
+        BlobPublisher publisher = Publisher();
+
+        BlobDeleteOutcome outcome = await publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 5, 1, BlobUploadFailure.None, null, BlobLinkProblem.None) { Classified = true }, outcome);
+        Assert.Equal(AsnKeys, RetiredFeedWriter.RetiredFileKeys(FeedKind.Asn, "AS13335"));
+        Assert.Equal(Deletes(AsnKeys), Requests());
+        Assert.All(_handler.Headers, headers => Assert.Equal("include", headers["x-ms-delete-snapshots"]));
+        Assert.All(_handler.RequestedUris, uri => Assert.Contains("sig=", uri.Query, StringComparison.Ordinal));
+        Assert.All(_handler.Headers, headers =>
+            Assert.All(headers.Values, value => Assert.DoesNotContain("c2VudGluZWwtc2lnbmF0dXJl", value, StringComparison.Ordinal)));
+        Assert.Equal([Other], TargetNow.Blobs.Keys);
+        Assert.False(publisher.HasUploaded(Container, Ipv4));
+        Assert.True(publisher.HasUploaded(Container, Other));
+        Assert.Equal(BlobContainerAccess.Private, TargetNow.Access);
+        Assert.Equal(1, _links.Reads);
+    }
+
+    [Fact]
+    public async Task The_rolling_feed_deletes_its_four_keys_and_they_leave_the_record_and_its_queue()
+    {
+        string[] rolling = [.. AbuseIpDbFeedWriter.RollingKeys];
+        ReadyToDelete(access: BlobContainerAccess.Public, toEmpty: rolling,
+                      blobs: [.. Proven(rolling), (Ipv4, Hash(Feed("1.1.1.0/24")), Now)]);
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobPublisher publisher = Publisher();
+
+        BlobDeleteOutcome outcome = await publisher.DeleteRetiredFeedAsync(
+            RetiredFeed(AbuseIpDbFeedWriter.FileStem, FeedKind.AbuseIpDbRolling), CancellationToken.None);
+
+        Assert.Equal((BlobUploadFailure.None, 4, 0), (outcome.Failure, outcome.Deleted, outcome.NotThere));
+        Assert.Equal(Deletes(RetiredFeedWriter.RetiredFileKeys(FeedKind.AbuseIpDbRolling, AbuseIpDbFeedWriter.FileStem)), Requests());
+        Assert.Equal(rolling.Order(StringComparer.Ordinal),
+            RetiredFeedWriter.RetiredFileKeys(FeedKind.AbuseIpDbRolling, AbuseIpDbFeedWriter.FileStem).Order(StringComparer.Ordinal));
+        Assert.Empty(TargetNow.ToEmpty);
+        Assert.Equal([Ipv4], TargetNow.Blobs.Keys);
+        Assert.Equal(BlobContainerAccess.Public, TargetNow.Access);
+    }
+
+    [Fact]
+    public async Task Not_retired_or_with_no_link_nothing_is_read_or_sent()
+    {
+        ReadyToDelete();
+        Assert.Same(BlobDeleteOutcome.NotSet,
+            await Publisher().DeleteRetiredFeedAsync(Live("AS13335", (Ipv4, Hash(Feed("1.1.1.0/24")))), CancellationToken.None));
+
+        _links.Secret = null;
+        _links.Marker = false;
+        Assert.Same(BlobDeleteOutcome.NotSet, await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None));
+        Assert.Equal(0, _links.Reads);
+        Assert.Equal(0, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_link_whose_rights_show_no_delete_is_MissingRights_with_no_request()
+    {
+        Write(Ipv6, Retired);
+        ReadyToDelete(LinkText, blobs: [.. Proven(Ipv4), (Ipv6, Hash(Feed("1.1.1.0/24")), Now)]);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.MissingRights, null, BlobLinkProblem.None)
+                     {
+                         NotEmptied = 1,
+                         Classified = true,
+                         Left = 1,
+                     },
+                     outcome);
+        Assert.Equal(0, _handler.Calls);
+        Assert.Equal([Ipv4, Ipv6], TargetNow.Blobs.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_policy_link_is_tried_and_a_service_403_for_its_rights_stops_at_the_first_key()
+    {
+        ReadyToDelete(PolicyLinkText, blobs: Proven(Ipv4));
+        _respond = request => Coded(request, HttpStatusCode.Forbidden, "AuthorizationPermissionMismatch");
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.MissingRights, Ipv4, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 1,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4]), Requests());
+        Assert.Equal([Ipv4], TargetNow.Blobs.Keys);
+    }
+
+    [Fact]
+    public async Task A_link_no_Test_recorded_or_one_for_another_container_is_NotTestedPrivate_with_no_request()
+    {
+        SaveLink(DeleteLinkText);
+        BlobDeleteOutcome untested = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal((true, BlobUploadFailure.NotTestedPrivate, false), (untested.Attempted, untested.Failure, untested.Classified));
+        Assert.Equal(0, _links.Reads);
+
+        string elsewhere = "https://pmfsentinel.blob.core.windows.net/other?sv=2026-04-06&sr=c&sp=cwd&se=2027-06-01T00:00:00Z&sig=" + Signature;
+        _records.Record = BlobUploadRecord.Empty.WithCurrent(Identity(elsewhere))
+            .With(new BlobTarget(Container, BlobContainerAccess.Private, Now, Now, Blobs(Proven(Ipv4)), []));
+        BlobDeleteOutcome other = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal((BlobUploadFailure.NotTestedPrivate, true, 1), (other.Failure, other.Classified, other.Left));
+        Assert.Equal(0, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_close_hold_or_a_newer_record_sends_nothing()
+    {
+        ReadyToDelete();
+        BlobPublisher publisher = Publisher();
+        using (publisher.HoldForClose())
+        {
+            BlobDeleteOutcome held = await publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+            Assert.Equal((true, BlobUploadFailure.Stopped, false), (held.Attempted, held.Failure, held.Classified));
+        }
+
+        _records.Record = BlobUploadRecord.Newer;
+        BlobDeleteOutcome newer = await publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal((BlobUploadFailure.RecordNewer, false, 0), (newer.Failure, newer.Classified, newer.Left));
+        Assert.Equal(0, _links.Reads);
+        Assert.Equal(0, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_deletes_is_Stopped_and_the_keys_already_gone_are_forgotten()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4, Ipv6, Ipv4Combined));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobPublisher publisher = Publisher();
+        _holding.HoldNext(skip: 2);
+
+        Task<BlobDeleteOutcome> run = publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        await _holding.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        await publisher.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        BlobDeleteOutcome outcome = await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(new BlobDeleteOutcome(true, 2, 0, BlobUploadFailure.Stopped, null, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 1,
+                     },
+                     outcome);
+        Assert.Equal(Deletes(AsnKeys.Take(2)), Requests());
+        Assert.Equal([Ipv4Combined], TargetNow.Blobs.Keys);
+        Assert.False(publisher.IsBusy);
+    }
+
+    [Fact]
+    public async Task A_missing_container_counts_each_key_as_not_there_and_forgets_neither_the_target_nor_its_queue()
+    {
+        string[] rolling = [.. AbuseIpDbFeedWriter.RollingKeys];
+        ReadyToDelete(toEmpty: rolling, blobs: [.. Proven(AsnKeys), (Other, Hash(Feed("8.8.8.0/24")), Now)]);
+        _respond = request => Coded(request, HttpStatusCode.NotFound, "ContainerNotFound");
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 6, BlobUploadFailure.None, null, BlobLinkProblem.None) { Classified = true },
+                     outcome);
+        Assert.Equal(BlobContainerAccess.Private, TargetNow.Access);
+        Assert.Equal(rolling.Order(StringComparer.Ordinal), TargetNow.ToEmpty.Order(StringComparer.Ordinal));
+        Assert.Equal([Other], TargetNow.Blobs.Keys);
+        Assert.Equal(Identity(DeleteLinkText), _records.Record.Current);
+    }
+
+    [Fact]
+    public async Task A_locked_blob_is_noted_and_the_rest_are_still_deleted()
+    {
+        ReadyToDelete(blobs: Proven(AsnKeys));
+        _respond = request => IsDeleteOf(request, Ipv4) ? Coded(request, HttpStatusCode.Conflict, "BlobImmutableDueToPolicy")
+            : IsDeleteOf(request, Ipv6) ? Coded(request, HttpStatusCode.PreconditionFailed, "LeaseIdMissing")
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 4, 0, BlobUploadFailure.BlobLocked, Ipv4, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 2,
+                         Hold = BlobUploadFailure.BlobLocked,
+                         HeldFile = Ipv4,
+                         Held = 2,
+                     },
+                     outcome);
+        Assert.Equal(Deletes(AsnKeys), Requests());
+        Assert.Equal([Ipv4, Ipv6], TargetNow.Blobs.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_busy_delete_is_asked_once_more_and_any_other_failure_stops_there()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4, Ipv6));
+        int ipv4 = 0;
+        _respond = request =>
+            IsDeleteOf(request, Ipv4) && ++ipv4 == 1 ? Service(request, HttpStatusCode.ServiceUnavailable)
+            : IsDeleteOf(request, Ipv6) ? throw new HttpRequestException("no route")
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Advancing(Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None));
+
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.Offline, Ipv6, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 1,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4, Ipv4, Ipv6]), Requests());
+        Assert.Equal([Ipv6], TargetNow.Blobs.Keys);
+    }
+
+    [Fact]
+    public async Task A_lock_noted_before_a_failure_that_ends_the_run_stays_in_the_outcome()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4, Ipv6));
+        _respond = request => IsDeleteOf(request, Ipv4) ? Coded(request, HttpStatusCode.PreconditionFailed, "LeaseIdMissing")
+            : IsDeleteOf(request, Ipv6) ? throw new HttpRequestException("no route")
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Advancing(Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None));
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.Offline, Ipv6, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 2,
+                         Hold = BlobUploadFailure.BlobLocked,
+                         HeldFile = Ipv4,
+                         Held = 1,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4, Ipv6]), Requests());
+        Assert.Equal([Ipv4, Ipv6], TargetNow.Blobs.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_container_policy_after_a_lease_is_the_hold_the_outcome_keeps()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4, Ipv6, ModIpv4));
+        _respond = request => IsDeleteOf(request, Ipv4) ? Coded(request, HttpStatusCode.PreconditionFailed, "LeaseIdMissing")
+            : IsDeleteOf(request, Ipv6) ? Coded(request, HttpStatusCode.Conflict, "ContainerBeingDeleted")
+            : IsDeleteOf(request, ModIpv4) ? throw new HttpRequestException("no route")
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Advancing(Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None));
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.Offline, ModIpv4, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 3,
+                         Hold = BlobUploadFailure.ContainerLocked,
+                         HeldFile = Ipv4,
+                         Held = 2,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4, Ipv6, ModIpv4]), Requests());
+    }
+
+    [Fact]
+    public async Task A_record_that_cannot_forget_a_deleted_blob_ends_RecordSaveFailed_unless_another_failure_ended_it()
+    {
+        ReadyToDelete(blobs: Proven(AsnKeys));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        FailChange(1);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 6, 0, BlobUploadFailure.RecordSaveFailed, null, BlobLinkProblem.None) { Classified = true },
+                     outcome);
+        Assert.Equal([Ipv4], TargetNow.Blobs.Keys);
+
+        ReadyToDelete(blobs: Proven(AsnKeys));
+        _respond = request => IsDeleteOf(request, ModIpv4) ? Coded(request, HttpStatusCode.Conflict, "BlobImmutableDueToPolicy")
+            : Service(request, HttpStatusCode.Accepted);
+        FailChange(1);
+        BlobDeleteOutcome locked = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal(new BlobDeleteOutcome(true, 5, 0, BlobUploadFailure.BlobLocked, ModIpv4, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 1,
+                         Hold = BlobUploadFailure.BlobLocked,
+                         HeldFile = ModIpv4,
+                         Held = 1,
+                     },
+                     locked);
+    }
+
+    [Fact]
+    public async Task A_feed_saved_again_live_or_saved_feeds_that_cannot_be_read_refuse_with_no_request()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        _saved.Saved = new SavedFeedsRead(true, [Live("as13335", (Ipv4, Hash(Feed("1.1.1.0/24"))))]);
+
+        BlobDeleteOutcome again = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.FeedSavedAgain, null, BlobLinkProblem.None), again);
+
+        _saved.Saved = new SavedFeedsRead(false, []);
+        BlobDeleteOutcome unreadable = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.SavedFeedsUnreadable, null, BlobLinkProblem.None), unreadable);
+        Assert.Equal(0, _handler.Calls);
+        Assert.Equal(0, _links.Reads);
+
+        // Still saved but retired, as before its Remove committed: the delete goes on
+        _saved.Saved = new SavedFeedsRead(true, [RetiredFeed()]);
+        BlobDeleteOutcome retired = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.None, null, BlobLinkProblem.None) { Classified = true },
+                     retired);
+        Assert.Equal(Deletes([Ipv4]), Requests());
+    }
+
+    [Fact]
+    public async Task Right_after_Set_link_the_delete_is_NotTestedPrivate_and_after_a_Test_finds_it_private_it_deletes()
+    {
+        BlobPublisher publisher = Publisher();
+        Assert.Equal(BlobLinkSave.Saved, (await publisher.SaveUploadLinkAsync(DeleteLinkText)).Outcome);
+        Assert.Equal(Container, _records.Record.Current?.Container);
+
+        _records.Record = _records.Record.With(
+            new BlobTarget(Container, BlobContainerAccess.Untested, null, Now, Blobs(Proven(AsnKeys)), []));
+        BlobDeleteOutcome untested = await publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal((BlobUploadFailure.NotTestedPrivate, true, 6), (untested.Failure, untested.Classified, untested.Left));
+        Assert.Equal(0, _handler.Calls);
+
+        Assert.Equal(BlobTestState.Private, (await publisher.TestAsync(CancellationToken.None)).State);
+        int tested = _handler.Calls;
+        _records.Record = _records.Record.With(TargetNow with { Blobs = Blobs(Proven(AsnKeys)) });
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobDeleteOutcome deleted = await publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal(new BlobDeleteOutcome(true, 6, 0, BlobUploadFailure.None, null, BlobLinkProblem.None) { Classified = true },
+                     deleted);
+        Assert.Equal(Deletes(AsnKeys), Requests().Skip(tested));
+    }
+
+    [Theory]
+    [InlineData((int)BlobContainerAccess.Private, BlobUploadFailure.None)]
+    [InlineData((int)BlobContainerAccess.Public, BlobUploadFailure.None)]
+    [InlineData((int)BlobContainerAccess.Untested, BlobUploadFailure.NotTestedPrivate)]
+    public async Task Only_a_container_a_Test_found_private_or_public_is_deleted_from(int access, BlobUploadFailure expected)
+    {
+        ReadyToDelete(access: (BlobContainerAccess)access, blobs: Proven(AsnKeys));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(expected, outcome.Failure);
+        Assert.Equal(expected == BlobUploadFailure.None ? AsnKeys.Length : 0, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task The_feeds_blobs_recorded_under_other_containers_are_counted_and_left_as_they_are()
+    {
+        const string Elsewhere = "https://pmfsentinel.blob.core.windows.net/other";
+        ReadyToDelete(blobs: Proven(AsnKeys));
+        var other = new BlobTarget(Elsewhere, BlobContainerAccess.Private, Now, Now,
+                                   Blobs((Ipv4, Hash(Retired), Now), (ModIpv4, Hash(Retired), Now), (Other, Hash(Retired), Now)), []);
+        _records.Record = _records.Record.With(other);
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 6, 0, BlobUploadFailure.None, null, BlobLinkProblem.None)
+                     {
+                         LeftElsewhere = 2,
+                         Classified = true,
+                     },
+                     outcome);
+        Assert.Equal(new[] { Ipv4, ModIpv4, Other }.Order(StringComparer.Ordinal),
+                     _records.Record.Find(Elsewhere)!.Blobs.Keys.Order(StringComparer.Ordinal));
+        Assert.Empty(TargetNow.Blobs);
+
+        _saved.Saved = new SavedFeedsRead(false, []);
+        Assert.Equal(0, (await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None)).LeftElsewhere);
+    }
+
+    [Fact]
+    public async Task A_name_with_neither_a_record_entry_nor_a_local_file_gets_no_request_no_count_and_no_write()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.None, null, BlobLinkProblem.None) { Classified = true },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4]), Requests());
+        Assert.Equal(1, _records.Writes);
+        Assert.Empty(TargetNow.Blobs);
+    }
+
+    [Fact]
+    public async Task A_locked_container_is_noted_and_the_run_goes_on()
+    {
+        ReadyToDelete(blobs: Proven(AsnKeys));
+        _respond = request => IsDeleteOf(request, Ipv6) ? Coded(request, HttpStatusCode.Conflict, "ContainerBeingDeleted")
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 5, 0, BlobUploadFailure.ContainerLocked, Ipv6, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 1,
+                         Hold = BlobUploadFailure.ContainerLocked,
+                         HeldFile = Ipv6,
+                         Held = 1,
+                     },
+                     outcome);
+        Assert.Equal(Deletes(AsnKeys), Requests());
+    }
+
+    [Fact]
+    public async Task A_second_Busy_after_the_retry_stops_at_that_key()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4, Ipv6));
+        _respond = request => IsDeleteOf(request, Ipv6) ? Service(request, HttpStatusCode.ServiceUnavailable)
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Advancing(Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None));
+
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.Busy, Ipv6, BlobLinkProblem.None)
+                     {
+                         Classified = true,
+                         Left = 1,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4, Ipv6, Ipv6]), Requests());
+    }
+
+    [Fact]
+    public async Task The_callers_own_cancel_after_the_first_key_escapes_and_the_first_key_has_left_the_record()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4, Ipv6));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobPublisher publisher = Publisher();
+        using var cancel = new CancellationTokenSource();
+        _holding.HoldNext(skip: 1);
+
+        Task<BlobDeleteOutcome> run = publisher.DeleteRetiredFeedAsync(RetiredFeed(), cancel.Token);
+        await _holding.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal([Ipv6], TargetNow.Blobs.Keys);
+        Assert.False(publisher.IsBusy);
+    }
+
+    [Fact]
+    public async Task A_rolling_key_held_in_memory_alone_leaves_the_hold_when_its_blob_is_deleted()
+    {
+        // A pass finds the container public, can't record it and is stopped while emptying: only memory holds the keys
+        Ready();
+        _records.NextFailure = BlobRecordFailure.StorageError;
+        string path = Write(Ipv4, Feed("1.1.1.0/24"));
+        BlobPublisher publisher = Publisher();
+        _respond = request => IsAnonymous(request) ? Service(request, HttpStatusCode.OK) : Default(request);
+        _holding.HoldNext(skip: 2);
+        Task<BlobUploadOutcome> pass = publisher.UploadFilesAsync([new FeedUploadFile(path, Hash(Feed("1.1.1.0/24")))], CancellationToken.None);
+        await _holding.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        await publisher.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await pass.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(TargetNow.ToEmpty);
+
+        SaveLink(DeleteLinkText);
+        _records.Record = _records.Record.With(TargetNow with { Blobs = Blobs(Proven([.. AbuseIpDbFeedWriter.RollingKeys])) });
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobDeleteOutcome deleted = await publisher.DeleteRetiredFeedAsync(
+            RetiredFeed(AbuseIpDbFeedWriter.FileStem, FeedKind.AbuseIpDbRolling), CancellationToken.None);
+        Assert.Equal(BlobUploadFailure.None, deleted.Failure);
+
+        // Nothing is left to empty, so the next pass sends no AbuseIPDB blob before it refuses the public container
+        _respond = Default;
+        int before = _handler.Calls;
+        BlobUploadOutcome next = await publisher.UploadFilesAsync([new FeedUploadFile(path, Hash(Feed("1.1.1.0/24")))], CancellationToken.None);
+        Assert.Equal(BlobUploadFailure.ContainerPublic, next.Failure);
+        Assert.Equal(before, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task An_expired_link_gives_its_problem_and_the_callers_own_cancel_escapes()
+    {
+        ReadyToDelete();
+        SaveLink(Container + "?sv=2026-04-06&sr=c&sp=cwd&se=2026-12-01T00:00:00Z&sig=" + Signature);
+        BlobDeleteOutcome expired = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal((BlobUploadFailure.LinkExpired, BlobLinkProblem.Expired, false),
+                     (expired.Failure, expired.LinkProblem, expired.Classified));
+
+        using var cancel = new CancellationTokenSource();
+        await cancel.CancelAsync();
+        ReadyToDelete();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Publisher().DeleteRetiredFeedAsync(RetiredFeed(), cancel.Token));
+        Assert.Equal(0, _handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("upload failed")]
+    [InlineData("no local file")]
+    [InlineData("no record entry")]
+    [InlineData("live file uploaded")]
+    [InlineData("unreadable file")]
+    public async Task An_unproven_key_is_left_and_counted_NotEmptied_and_the_proven_keys_still_go(string unproven)
+    {
+        string live = Feed("1.1.1.0/24");
+        (string, string, DateTimeOffset)[] entry = unproven switch
+        {
+            // The record still holds the live list's upload: the retire's own upload never landed
+            "upload failed" => [(Ipv4, Hash(live), Now)],
+            "no local file" => [(Ipv4, Hash(Retired), Now)],
+            "live file uploaded" => [(Ipv4, Hash(live), Now)],
+            _ => [],
+        };
+        if (unproven != "no local file")
+        {
+            Write(Ipv4, unproven switch
+            {
+                "live file uploaded" => live,
+                "unreadable file" => Retired + "# Over the cap\n",
+                _ => Retired,
+            });
+        }
+        ReadyToDelete(blobs: [.. entry, .. Proven(ModIpv4)]);
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        BlobPublisher publisher = Publisher(unproven == "unreadable file" ? Retired.Length : FeedFileEntries.MaxBytes);
+
+        BlobDeleteOutcome outcome = await publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.None, null, BlobLinkProblem.None)
+                     {
+                         NotEmptied = 1,
+                         Classified = true,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([ModIpv4]), Requests());
+        Assert.Equal(entry.Length == 1, publisher.HasUploaded(Container, Ipv4));
+        Assert.Equal(entry.Select(blob => blob.Item1), TargetNow.Blobs.Keys);
+    }
+
+    [Fact]
+    public async Task NotEmptied_rides_on_a_later_failure_and_on_a_record_that_could_not_forget()
+    {
+        Write(Ipv4, Retired);
+        ReadyToDelete(blobs: [(Ipv4, Hash(Feed("1.1.1.0/24")), Now), .. Proven(Ipv6)]);
+        _respond = request => IsDeleteOf(request, Ipv6) ? throw new HttpRequestException("no route")
+            : Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome offline = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.Offline, Ipv6, BlobLinkProblem.None)
+                     {
+                         NotEmptied = 1,
+                         Classified = true,
+                         Left = 1,
+                     },
+                     offline);
+        Assert.Equal(Deletes([Ipv6]), Requests());
+
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+        FailChange(1);
+        BlobDeleteOutcome unsaved = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.RecordSaveFailed, null, BlobLinkProblem.None)
+                     {
+                         NotEmptied = 1,
+                         Classified = true,
+                     },
+                     unsaved);
+    }
+
+    [Fact]
+    public async Task With_no_proven_key_neither_missing_rights_nor_an_untested_container_refuses_and_nothing_is_sent()
+    {
+        Write(Ipv6, Retired);
+        ReadyToDelete(LinkText, blobs: [(Ipv6, Hash(Feed("1.1.1.0/24")), Now)]);
+
+        BlobDeleteOutcome rights = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.None, null, BlobLinkProblem.None)
+                     {
+                         NotEmptied = 1,
+                         Classified = true,
+                     },
+                     rights);
+
+        ReadyToDelete(access: BlobContainerAccess.Untested, blobs: [(Ipv6, Hash(Feed("1.1.1.0/24")), Now)]);
+        BlobDeleteOutcome untested = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        Assert.Equal((BlobUploadFailure.None, 1, 0), (untested.Failure, untested.NotEmptied, untested.Left));
+        Assert.Equal(0, _handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_failure_at_the_first_proven_key_counts_the_unproven_and_the_proven_keys_after_it()
+    {
+        Write(Ipv6, Retired);
+        ReadyToDelete(blobs: [.. Proven(Ipv4), (Ipv6, Hash(Feed("1.1.1.0/24")), Now), .. Proven(Ipv4Combined, ModIpv4)]);
+        _respond = _ => throw new HttpRequestException("no route");
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.Offline, Ipv4, BlobLinkProblem.None)
+                     {
+                         NotEmptied = 1,
+                         Classified = true,
+                         Left = 3,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv4]), Requests());
+    }
+
+    [Fact]
+    public async Task With_every_key_skipped_nothing_is_sent_and_none_is_known()
+    {
+        ReadyToDelete(blobs: [(Other, Hash(Retired), Now)]);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.None, null, BlobLinkProblem.None) { Classified = true },
+                     outcome);
+        Assert.Equal("None of its files was known to be in the upload link's container.", AppText.BlobDeleteSentence(outcome));
+        Assert.Equal(0, _handler.Calls);
+        Assert.Equal(0, _records.Writes);
+    }
+
+    [Fact]
+    public async Task A_key_known_only_under_another_container_counts_there_alone_whatever_its_local_file()
+    {
+        const string Elsewhere = "https://pmfsentinel.blob.core.windows.net/other";
+        Write(Ipv4, Retired);
+        Write(ModIpv4, Retired);
+        ReadyToDelete(blobs: [.. Proven(Ipv6), (ModIpv4, Hash(Feed("1.1.1.0/24")), Now)]);
+        _records.Record = _records.Record.With(new BlobTarget(Elsewhere, BlobContainerAccess.Private, Now, Now,
+                                                              Blobs((Ipv4, Hash(Retired), Now), (ModIpv4, Hash(Retired), Now)), []));
+        _respond = request => Service(request, HttpStatusCode.Accepted);
+
+        BlobDeleteOutcome outcome = await Publisher().DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+
+        // ModIpv4 is two blobs, one here not shown empty and one in the other container
+        Assert.Equal(new BlobDeleteOutcome(true, 1, 0, BlobUploadFailure.None, null, BlobLinkProblem.None)
+                     {
+                         LeftElsewhere = 2,
+                         NotEmptied = 1,
+                         Classified = true,
+                     },
+                     outcome);
+        Assert.Equal(Deletes([Ipv6]), Requests());
+    }
+
+    [Fact]
+    public async Task A_delete_waiting_behind_a_pass_reads_the_saved_feeds_once_it_holds_the_gate()
+    {
+        ReadyToDelete(blobs: Proven(Ipv4));
+        string path = Write(Other, Feed("8.8.8.0/24"));
+        _respond = request => request.Method == HttpMethod.Delete ? Service(request, HttpStatusCode.Accepted) : Default(request);
+        BlobPublisher publisher = Publisher();
+        _holding.HoldNext();
+        Task<BlobUploadOutcome> pass = publisher.UploadFilesAsync([new FeedUploadFile(path, Hash(Feed("8.8.8.0/24")))],
+                                                                  CancellationToken.None);
+        await _holding.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Task<BlobDeleteOutcome> delete = publisher.DeleteRetiredFeedAsync(RetiredFeed(), CancellationToken.None);
+        // Time enough for a delete that didn't wait for the gate to have read the saved feeds and sent its request
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(TimeSpan.FromMilliseconds(500))));
+        // A page write of the feed saves it live, then waits for the gate to upload
+        _saved.Saved = new SavedFeedsRead(true, [Live("AS13335", (Ipv4, Hash(Feed("1.1.1.0/24"))))]);
+        _holding.Release();
+        await pass.WaitAsync(TimeSpan.FromSeconds(10));
+        BlobDeleteOutcome outcome = await delete.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(new BlobDeleteOutcome(true, 0, 0, BlobUploadFailure.FeedSavedAgain, null, BlobLinkProblem.None), outcome);
+        Assert.DoesNotContain(Requests(), request => request.StartsWith("DELETE", StringComparison.Ordinal));
+        Assert.True(publisher.HasUploaded(Container, Ipv4));
     }
 
     private static BlobReadLink ReadLink(string text)

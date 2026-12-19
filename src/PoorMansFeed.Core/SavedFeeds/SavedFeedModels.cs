@@ -26,7 +26,11 @@ public abstract record SavedFeedIntent
     public sealed record Retired : SavedFeedIntent;
 }
 
-public enum SavedFeedsFailure { None, NotFound, TooMany, Unavailable, StorageError }
+/// <summary>Changed: Remove found the feed in another retired state than the one confirmed and kept it.</summary>
+public enum SavedFeedsFailure { None, NotFound, TooMany, Unavailable, StorageError, Changed }
+
+/// <summary>The feed Remove took under its lock, in the retired state the caller confirmed; null on failure.</summary>
+public sealed record SavedFeedRemoval(SavedFeedsFailure Failure, SavedFeed? Removed);
 
 /// <summary>Available is false while config.db holds saved feeds this build can't read.</summary>
 public sealed record SavedFeedsRead(bool Available, IReadOnlyList<SavedFeed> Feeds);

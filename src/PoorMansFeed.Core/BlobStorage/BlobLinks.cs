@@ -14,8 +14,8 @@ public readonly record struct BlobLinkCheck<TLink>(BlobLinkProblem Problem, TLin
     where TLink : BlobContainerLink;
 
 /// <summary>
-/// Judges a pasted container link: the upload link may only create and write one container, and the read link, which
-/// firewalls fetch through, may only read or list it.
+/// Judges a pasted container link: the upload link may create, write and delete in one container but never read or
+/// list it, and the read link, which firewalls fetch through, may only read or list it.
 /// </summary>
 public static partial class BlobLinks
 {

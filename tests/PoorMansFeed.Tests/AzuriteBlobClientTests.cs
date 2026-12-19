@@ -174,6 +174,38 @@ public sealed class AzuriteBlobClientTests : IDisposable
             await Client().PutAsync(CwLink(azurite, NewContainerName()), BlobPath, Body, CancellationToken.None));
     }
 
+    private static BlobUploadLink CwdLink(Azurite azurite, string container) =>
+        Judged(azurite, container,
+            AzuriteSigning.ContainerSas(azurite.Account, container, azurite.Key, "cwd", DateTimeOffset.UtcNow.AddHours(1)),
+            DateTimeOffset.UtcNow);
+
+    [Fact]
+    public async Task A_delete_with_the_delete_right_is_None_and_again_NotFound()
+    {
+        if (!Enabled) { Assert.Skip(SkipReason); return; }
+        Azurite azurite = Settings();
+        string container = await CreateContainerAsync(azurite);
+        BlobUploadLink link = CwdLink(azurite, container);
+        Assert.Equal(BlobRequestFailure.None, await Client().PutAsync(link, BlobPath, Body, CancellationToken.None));
+
+        Assert.Equal(BlobRequestFailure.None, await Client().DeleteAsync(link, BlobPath, CancellationToken.None));
+        Assert.Equal(BlobRequestFailure.NotFound, await Client().DeleteAsync(link, BlobPath, CancellationToken.None));
+        Assert.Equal(BlobRequestFailure.NotFound,
+            await Client().DeleteAsync(CwdLink(azurite, NewContainerName()), BlobPath, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_delete_with_create_and_write_alone_is_MissingRights()
+    {
+        if (!Enabled) { Assert.Skip(SkipReason); return; }
+        Azurite azurite = Settings();
+        string container = await CreateContainerAsync(azurite);
+        BlobUploadLink link = CwLink(azurite, container);
+        Assert.Equal(BlobRequestFailure.None, await Client().PutAsync(link, BlobPath, Body, CancellationToken.None));
+
+        Assert.Equal(BlobRequestFailure.MissingRights, await Client().DeleteAsync(link, BlobPath, CancellationToken.None));
+    }
+
     [Fact]
     public async Task A_private_containers_blob_is_NotReadable_anonymously()
     {

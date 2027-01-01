@@ -45,7 +45,7 @@ public sealed class ModSecurityFeedCloudTests : IDisposable
             "# Generated: 2026-03-19 04:05:06 UTC" + Nl +
             "# Entries: 1 (1 confirmed by IPinfo, 0 added without confirmation)" + Nl +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + Nl +
-            "# IP address data powered by IPinfo (https://ipinfo.io)" + Nl +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + Nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + Nl +
             "34.1.0.0/16" + Nl,
             File.ReadAllText(written.Files[0]));
     }
@@ -176,7 +176,7 @@ public sealed class ModSecurityFeedCloudTests : IDisposable
             "# Entries: 0 (0 confirmed by IPinfo, 0 added without confirmation)" + Nl +
             "# Exceptions: 0 ranges cut, 1 removed" + Nl +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + Nl +
-            "# IP address data powered by IPinfo (https://ipinfo.io)" + Nl;
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + Nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + Nl;
         Assert.Equal(FortigateTitle + Nl + body, File.ReadAllText(oldFortigate));
         Assert.Equal(ModSecurityTitle + Nl + body, File.ReadAllText(oldModSecurity));
         FeedFormat.AssertWellFormed(File.ReadAllBytes(oldModSecurity));
@@ -241,7 +241,7 @@ public sealed class ModSecurityFeedCloudTests : IDisposable
                 "# Entries: 0 (0 confirmed by IPinfo, 0 added without confirmation)" + Nl +
                 "# Left out: 1 range covering every address: ::/0" + Nl +
                 "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + Nl +
-                "# IP address data powered by IPinfo (https://ipinfo.io)" + Nl,
+                "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + Nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + Nl,
                 text);
             Assert.DoesNotContain("# Exceptions:", text);
             Assert.All(text.Split(Nl, StringSplitOptions.RemoveEmptyEntries), line => Assert.StartsWith("#", line));

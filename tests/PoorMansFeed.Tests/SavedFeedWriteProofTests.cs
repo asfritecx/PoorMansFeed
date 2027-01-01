@@ -30,12 +30,12 @@ public sealed class SavedFeedWriteProofTests : IDisposable
     [Fact]
     public void The_fingerprint_is_fixed_text_of_the_render_version_and_every_switch_in_type_order()
     {
-        Assert.Equal(1, SavedFeedWriteProof.RenderVersion);
-        Assert.Equal("render=1;types=fortigate,modsecurity;ipv4=1;ipv6=1;split=1;ipv6enabled=1",
+        Assert.Equal(2, SavedFeedWriteProof.RenderVersion);
+        Assert.Equal("render=2;types=fortigate,modsecurity;ipv4=1;ipv6=1;split=1;ipv6enabled=1",
                      SavedFeedWriteProof.FingerprintOf(Every));
-        Assert.Equal("render=1;types=fortigate,modsecurity;ipv4=1;ipv6=1;split=1;ipv6enabled=1",
+        Assert.Equal("render=2;types=fortigate,modsecurity;ipv4=1;ipv6=1;split=1;ipv6enabled=1",
                      SavedFeedWriteProof.FingerprintOf(Every with { Types = [FeedType.ModSecurity, FeedType.Fortigate] }));
-        Assert.Equal("render=1;types=;ipv4=0;ipv6=0;split=0;ipv6enabled=0",
+        Assert.Equal("render=2;types=;ipv4=0;ipv6=0;split=0;ipv6enabled=0",
                      SavedFeedWriteProof.FingerprintOf(new FeedOptions([], false, false, false, false)));
     }
 

@@ -60,6 +60,7 @@ foreach ($rid in $runtimes) {
     if (Test-Path -LiteralPath $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
     New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
+    # No debug information: it would carry the path of the folder the build ran in.
     Invoke-Checked -FilePath 'dotnet' -ArgumentList @(
         'publish', $project,
         '--configuration', 'Release',
@@ -70,10 +71,10 @@ foreach ($rid in $runtimes) {
         '-p:PublishSingleFile=true',
         '-p:IncludeNativeLibrariesForSelfExtract=true',
         '-p:PublishTrimmed=false',
-        '-p:DebugType=embedded'
+        '-p:DebugType=none'
     )
 
-    # Symbols are embedded in the single file; drop any stray PDB or createdump helper.
+    # Packages can bring a PDB or a createdump helper of their own; neither is part of the app.
     Get-ChildItem -LiteralPath $stageDir -Recurse -Filter '*.pdb' | Remove-Item -Force
     Get-ChildItem -LiteralPath $stageDir -Filter 'createdump*' | Remove-Item -Force
 

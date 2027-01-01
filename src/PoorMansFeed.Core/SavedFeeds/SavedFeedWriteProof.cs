@@ -10,7 +10,7 @@ namespace PoorMansFeed.Core;
 public sealed record SavedFeedWriteProof(string SettingsFingerprint, IReadOnlyDictionary<string, string> FileSha256)
 {
     /// <summary>Raised when a feed writer writes other bytes for the same entries, so refreshes rewrite.</summary>
-    internal const int RenderVersion = 1;
+    internal const int RenderVersion = 2;
     internal const int MaxFiles = 16;
     internal const int MaxKeyLength = 260;
     internal const int MaxFingerprintLength = 200;

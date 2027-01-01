@@ -8,7 +8,7 @@ internal static class FeedGoldenHashes
 {
     internal static void AssertPinned(string writer, string exportFolder, IReadOnlyDictionary<string, string> expected)
     {
-        Assert.Equal(1, SavedFeedWriteProof.RenderVersion);
+        Assert.Equal(2, SavedFeedWriteProof.RenderVersion);
         var actual = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (FeedType type in FeedTypes.All)
         {

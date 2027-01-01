@@ -59,7 +59,7 @@ Before you deny a provider, check what you rely on that runs there: payment and 
 
 ## Data sources
 
-All of the data is free. IPinfo needs an account, for a free API token, and AbuseIPDB needs one, for a free API key, if you check addresses there or download its blacklist.
+All of the data is free. IPinfo needs an account, for a free API token, and AbuseIPDB needs one, for a free API key, if you check addresses there or download its blacklist. AbuseIPDB's free plan is for non-commercial use only: for commercial use, [its terms](https://www.abuseipdb.com/legal) require a paid plan. The IPinfo data may be used commercially too, as long as you credit IPinfo (see [Attribution](#attribution)).
 
 | Source | What it provides |
 |---|---|
@@ -74,7 +74,7 @@ All of the data is free. IPinfo needs an account, for a free API token, and Abus
 
 - Windows (x64) or macOS (Apple silicon). Release builds are self-contained, so .NET does not need to be installed.
 - An IPinfo API token ([free signup](https://ipinfo.io/signup)).
-- For **Check AbuseIPDB** and the **AbuseIPDB Blacklist** page only: an API key from a free [AbuseIPDB](https://www.abuseipdb.com) account.
+- For **Check AbuseIPDB** and the **AbuseIPDB Blacklist** page only: an API key from a free [AbuseIPDB](https://www.abuseipdb.com) account, or from a paid one for commercial use.
 - Internet access to `ipinfo.io` for the dataset and, for the cloud pages, `www.gstatic.com` (Google Cloud), `www.microsoft.com` and `download.microsoft.com` (Azure) and `ip-ranges.amazonaws.com` (AWS), and for **Check AbuseIPDB** and **Download blacklist**, `api.abuseipdb.com`, and for Blob Storage publishing, your storage account's `<account>.blob.core.windows.net`.
 - To build from source: the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), 10.0.400 or a later 10.0.4xx patch (see [BUILDING.md](BUILDING.md)).
 
@@ -189,7 +189,9 @@ Each release's notes are on the [releases page](https://github.com/asfritecx/Poo
 
 ## About this repository
 
-This repository gets one commit per release. Development happens in a separate, private repository, and each release's source is published here. Issues and pull requests aren't accepted at the moment.
+This repository gets one commit per release. Development happens in a separate, private repository, and each release's source is published here.
+
+To report a problem, [open an issue](https://github.com/asfritecx/PoorMansFeed/issues). Issues are public, so leave out your API token, your API key, Blob Storage links, screenshots of the Settings page and anything else you wouldn't publish. Pull requests aren't accepted at the moment.
 
 ## Disclaimer
 
@@ -209,7 +211,7 @@ The IP address data isn't part of this project. It comes from IPinfo under CC BY
 
 ## Attribution
 
-IP address data powered by [IPinfo](https://ipinfo.io), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The app shows this attribution in its window, and every exported file whose entries come from IPinfo carries it: the ASN report and every ASN and cloud feed. The AbuseIPDB feed holds no IPinfo data and carries none.
+IP address data powered by [IPinfo](https://ipinfo.io), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The app shows this attribution in its window, and every exported file whose entries come from IPinfo carries it, with the address of [IPinfo's terms of service](https://ipinfo.io/terms-of-service): the ASN report and every ASN and cloud feed. The ASN files also say that they are a selection from IPinfo Lite. The AbuseIPDB feed holds no IPinfo data and carries none.
 
 The app's fonts are [Geist and Geist Mono](https://vercel.com/font) by Vercel, under the SIL Open Font License 1.1 (`src/PoorMansFeed/GraphiteUi/Fonts/OFL.txt`).
 

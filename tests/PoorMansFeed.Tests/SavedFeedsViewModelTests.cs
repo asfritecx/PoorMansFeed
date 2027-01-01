@@ -1592,7 +1592,7 @@ public sealed class SavedFeedsViewModelTests
         Assert.Equal("2 saved feeds" + Dot + "next refresh 2026-11-03 12:00 UTC", vm.FeedsSummaryText);
 
         schedule.Set(Now.AddMinutes(-2), isWaiting: true);
-        Assert.Equal("2 saved feeds" + Dot + "refresh waiting for other work", vm.FeedsSummaryText);
+        Assert.Equal("2 saved feeds" + Dot + "refresh due, waiting to start", vm.FeedsSummaryText);
 
         schedule.Set(null);
         Assert.Equal("2 saved feeds", vm.FeedsSummaryText);

@@ -83,7 +83,7 @@ public sealed class SavedFeedsRefreshTests : IDisposable
         using SavedFeedsViewModel vm = Create();
 
         Assert.Equal("Refresh all", vm.RefreshAllText);
-        Assert.Equal("Update the dataset and the cloud and AbuseIPDB sources, then write every saved feed again",
+        Assert.Equal("Update the dataset and the cloud and AbuseIPDB sources, then write the saved feeds that changed",
             vm.RefreshAllTip);
         Assert.True(vm.RefreshAllCommand.CanExecute(null));
     }

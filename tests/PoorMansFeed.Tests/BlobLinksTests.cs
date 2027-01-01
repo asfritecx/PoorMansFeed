@@ -5,7 +5,7 @@ using PoorMansFeed.Core.ModSecurity;
 
 namespace PoorMansFeed.Tests;
 
-/// <summary>The upload link may only create and write one container, and the read link may only read it.</summary>
+/// <summary>The upload link may only create, write and delete in one container, and the read link only read.</summary>
 public sealed class BlobLinksTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);

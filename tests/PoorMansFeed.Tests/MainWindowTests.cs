@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -4303,6 +4304,88 @@ public sealed partial class MainWindowTests
         {
             window.Close();
         }
+    }
+
+    // Errors say to open an issue on GitHub, a stopped start's too, so About has to open the place from there as well
+    [AvaloniaTheory]
+    [InlineData(StartupFailure.None)]
+    [InlineData(StartupFailure.ConfigStorageError)]
+    public async Task AboutOpensTheIssuesPageThroughTheWindowsServices(StartupFailure failure)
+    {
+        var ui = new FakeUi();
+        FakeIpInfoService service = WithDataset();
+        bool stopped = failure != StartupFailure.None;
+        if (stopped)
+            service.StartupResult = new StartupResult(failure, null, false);
+        (MainViewModel vm, SettingsPageViewModel page) = await StartWithSettingsPageAsync(service, ui);
+        var window = new MainWindow();
+        window.AttachViewModel(vm, settings: page, ui: ui);
+        window.Show();
+        try
+        {
+            Settle(window);
+            Assert.Equal(stopped, vm.IsStopped);
+
+            Click(window, window.FindControl<Button>("AboutButton")!);
+            var about = Assert.IsType<AboutAppDialog>(Assert.Single(window.OwnedWindows));
+            about.FindControl<Button>("OpenButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Settle(about);
+
+            Assert.Equal([WebPage.GitHubIssues], ui.OpenedPages);
+            about.Close();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // The menu finds its window through a desktop lifetime, which the headless application has none of, so this loads a
+    // second App with one and presses its item the way macOS does
+    [AvaloniaFact]
+    public void AboutInTheMacMenuOpensTheSameBox()
+    {
+        var window = new MainWindow();
+        window.Show();
+        try
+        {
+            PressAboutInTheMacMenu(window);
+
+            Assert.IsType<AboutAppDialog>(Assert.Single(window.OwnedWindows)).Close();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    // macOS keeps the menu up before the window shows and while the app quits, when a dialog has no window to open over
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AboutInTheMacMenuDoesNothingWithoutAShownWindow(bool closed)
+    {
+        var window = new MainWindow();
+        if (closed)
+        {
+            window.Show();
+            window.Close();
+        }
+
+        PressAboutInTheMacMenu(window);
+
+        Assert.Empty(window.OwnedWindows);
+    }
+
+    private static void PressAboutInTheMacMenu(MainWindow window)
+    {
+        var app = new App { ApplicationLifetime = new ClassicDesktopStyleApplicationLifetime { MainWindow = window } };
+        app.Initialize();
+        NativeMenuItem about = NativeMenu.GetMenu(app)!.Items.OfType<NativeMenuItem>()
+            .Single(item => item.Header == AppInfo.AboutMenuHeader);
+        ((INativeMenuItemExporterEventsImplBridge)about).RaiseClicked();
+        // An error in the menu's handler is posted, so it is raised here rather than in a later test
+        Dispatcher.UIThread.RunJobs();
     }
 
     [AvaloniaTheory]

@@ -9,7 +9,6 @@ using PoorMansFeed.Core.Azure;
 using PoorMansFeed.Core.BlobStorage;
 using PoorMansFeed.Core.CloudSearch;
 using PoorMansFeed.Core.GoogleCloud;
-using GraphiteUi;
 
 namespace PoorMansFeed;
 
@@ -108,9 +107,9 @@ public partial class App : Application
 
     private async void ShowAboutClicked(object? sender, EventArgs e)
     {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner })
+        if (MainWindowOrNull() is { } window)
         {
-            await new AboutDialog().ShowDialog(owner);
+            await window.ShowAboutAsync();
         }
     }
 

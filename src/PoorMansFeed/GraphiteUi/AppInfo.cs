@@ -4,7 +4,7 @@ namespace GraphiteUi;
 
 /// <summary>
 /// Display strings derived from one product name and the build version, so no window repeats a hardcoded value.
-/// Edit <see cref="Name"/> and nothing else in this file.
+/// Edit <see cref="Name"/> and <see cref="UsageNotice"/>, and nothing else in this file.
 /// </summary>
 public static class AppInfo
 {
@@ -14,7 +14,8 @@ public static class AppInfo
     public const string HelpTitle = $"How to use {Name}";
     public const string AboutMenuHeader = $"About {Name}...";
     public const string CloseAppText = $"Close {Name}";
-    public const string InternalUseNotice = "Internal use only";
+    /// <summary>Who may use the app, in the About box: the licence it is released under, or that it is internal.</summary>
+    public const string UsageNotice = "Released under the MIT licence";
 
     /// <summary>The build version from the one &lt;Version&gt; property, such as "1.2.0". Never type the number anywhere else.</summary>
     public static string Version { get; } = ReadVersion();

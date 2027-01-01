@@ -131,7 +131,7 @@ public sealed class CloudFeedEngineTests : IDisposable
             "# Generated: 2026-03-19 04:05:06 UTC" + nl +
             "# Entries: 1 (1 confirmed by IPinfo, 0 added without confirmation)" + nl +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + nl +
-            "# IP address data powered by IPinfo (https://ipinfo.io)" + nl +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + nl +
             "34.1.0.0/16" + nl;
         Assert.Equal(Encoding.UTF8.GetBytes(expected), File.ReadAllBytes(written.Files[0]));
         Assert.StartsWith("# PoorMansFeed - Fortigate Threat Feed", File.ReadAllText(written.Files[1]));
@@ -175,8 +175,8 @@ public sealed class CloudFeedEngineTests : IDisposable
         Assert.Null(new FileInfo(ipv4).LinkTarget);
         Assert.Null(new FileInfo(ipv6).LinkTarget);
         Assert.StartsWith("# PoorMansFeed - Fortigate Threat Feed" + nl, File.ReadAllText(ipv4));
-        Assert.EndsWith("# IP address data powered by IPinfo (https://ipinfo.io)" + nl + "34.1.0.0/16" + nl, File.ReadAllText(ipv4));
-        Assert.EndsWith("# IP address data powered by IPinfo (https://ipinfo.io)" + nl + "2001:db8::/32" + nl, File.ReadAllText(ipv6));
+        Assert.EndsWith("# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + nl + "34.1.0.0/16" + nl, File.ReadAllText(ipv4));
+        Assert.EndsWith("# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + nl + "2001:db8::/32" + nl, File.ReadAllText(ipv6));
         Assert.Empty(Directory.GetFileSystemEntries(folder, "*.tmp"));
     }
 
@@ -322,7 +322,7 @@ public sealed class CloudFeedEngineTests : IDisposable
             "# Entries: 3 (2 confirmed by IPinfo, 1 added without confirmation)" + nl +
             "# Exceptions: 2 ranges cut, 0 removed" + nl +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + nl +
-            "# IP address data powered by IPinfo (https://ipinfo.io)" + nl +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + nl +
             "35.1.0.128/25" + nl +
             "34.1.128.0/17" + nl +
             "36.1.0.0/24" + nl;
@@ -513,7 +513,7 @@ public sealed class CloudFeedEngineTests : IDisposable
             "# Entries: 0 (0 confirmed by IPinfo, 0 added without confirmation)\n" +
             "# Exceptions: 0 ranges cut, 1 removed\n" +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n",
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n",
             File.ReadAllText(ipv6File));
     }
 
@@ -1097,10 +1097,10 @@ public sealed class CloudFeedEngineTests : IDisposable
         Assert.Equal(CloudFeedWriteFailure.None, written.Failure);
         FeedGoldenHashes.AssertPinned("cloud", _temp.ExportFolder, new Dictionary<string, string>
         {
-            ["fortigate/Azure_Test_ipv4.txt"] = "3aa754e8ac5b37269a4e86075415dfb57a4afa8d148ceb52bbc7edf13c3e97c4",
-            ["fortigate/Azure_Test_ipv6.txt"] = "1d42095b832de1b2421ee0cff3028aa1406e87bb2ac70f3bc0360a423527cc88",
-            ["modsecurity/Azure_Test_ipv4.txt"] = "02468a813ae00802e620836ac5741ac21f446c2464bad346b927aa38d436b31c",
-            ["modsecurity/Azure_Test_ipv6.txt"] = "a9bf527db26bf7549b3b9e2185d71b498ce5e58b07280380ff9551deaaa4111c",
+            ["fortigate/Azure_Test_ipv4.txt"] = "2e6b7fb305927170b2c686a15898ffba6c77ca8acb41cb36fcd00df60f5a12f0",
+            ["fortigate/Azure_Test_ipv6.txt"] = "0d20685ed5700cd1be4686d4340e37a8df364486a88fa226b227309b0672d98b",
+            ["modsecurity/Azure_Test_ipv4.txt"] = "8f22c002d158aa95361af7d6d9a803d53bee71aa2c6c9390e000278726bea01f",
+            ["modsecurity/Azure_Test_ipv6.txt"] = "b2a4a70926fc5bdbd41bb3801bbc9c2efd5934de54caad14de64947b332a9991",
         });
     }
 
@@ -1132,10 +1132,10 @@ public sealed class CloudFeedEngineTests : IDisposable
         Assert.DoesNotContain("2001:db8::/32", ipv6);
         FeedGoldenHashes.AssertPinned("cloud, header-only", _temp.ExportFolder, new Dictionary<string, string>
         {
-            ["fortigate/Azure_Test_ipv4.txt"] = "45b28a8db43fe7be23bf2a2b63cb8c59be33ffaafc4cecf80995d796d493d97b",
-            ["fortigate/Azure_Test_ipv6.txt"] = "2086621ee9df67071e62179a09a2aeefb3e93548bd428c912147ce35c5cd55c5",
-            ["modsecurity/Azure_Test_ipv4.txt"] = "44c4e145f4bb96f72126f370689565061fa188589301d55b32715fd2281264af",
-            ["modsecurity/Azure_Test_ipv6.txt"] = "a994931723e09c28ad3602596a1e3a985bf0dcf9a784bd602aa91cff12c7cc8a",
+            ["fortigate/Azure_Test_ipv4.txt"] = "dbbcec68a47f7bd249824c389bac4fa2a40fed5dea823e9bf183b2de41c7c5d1",
+            ["fortigate/Azure_Test_ipv6.txt"] = "0b88607793e5dbe60f22f4b4aa01b4fbd7796a17d9152ab19d6206084cc1d6c9",
+            ["modsecurity/Azure_Test_ipv4.txt"] = "203bd6e9761d10a8e0913193098ec3eb237779ebfc7da2c6697f6ee13ba44704",
+            ["modsecurity/Azure_Test_ipv6.txt"] = "a8b9f5d0814836b4f69a9a62e6598a48541ec24db21572c2744ed70f1ca83064",
         });
     }
 

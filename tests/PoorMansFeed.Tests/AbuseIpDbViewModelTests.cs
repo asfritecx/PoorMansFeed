@@ -1376,7 +1376,7 @@ public sealed class AbuseIpDbViewModelTests : IDisposable
 
         await vm.EmptyFeedCommand.ExecuteAsync(null);
         Assert.Equal("The feed couldn't be retired. This change wasn't recorded in the history. Please try again or "
-            + "contact the Infra Team.", vm.ActionText);
+            + "open an issue on GitHub.", vm.ActionText);
     }
 
     [Fact]
@@ -1763,7 +1763,7 @@ public sealed class AbuseIpDbViewModelTests : IDisposable
         Assert.Equal(Path.Combine("fortigate", "AbuseIPDB_rolling_ipv6.txt") + " couldn't be written. "
                      + Path.Combine("fortigate", "AbuseIPDB_rolling_ipv4.txt") + " was written before the failure."
                      + (unsaved ? " Unsaved changes on the Settings page weren't used." : "")
-                     + " Please try again or contact the Infra Team.", vm.ActionText);
+                     + " Please try again or open an issue on GitHub.", vm.ActionText);
     }
 
     [Theory]
@@ -1887,7 +1887,7 @@ public sealed class AbuseIpDbViewModelTests : IDisposable
 
         Assert.Equal("The feed couldn't be written. " + Path.Combine("fortigate", "AbuseIPDB_rolling_ipv4.txt")
             + " was written before the failure. The saved feed couldn't be updated. This change wasn't recorded in the"
-            + " history. Unsaved changes on the Settings page weren't used. Please try again or contact the Infra Team.",
+            + " history. Unsaved changes on the Settings page weren't used. Please try again or open an issue on GitHub.",
             vm.ActionText);
     }
 

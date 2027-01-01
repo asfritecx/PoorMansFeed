@@ -57,6 +57,7 @@ for RID in "${RUNTIMES[@]}"; do
     rm -rf "$OUT_DIR"
     mkdir -p "$STAGE_DIR"
 
+    # No debug information: it would carry the path of the folder the build ran in.
     dotnet publish "$PROJECT" \
         --configuration Release \
         --runtime "$RID" \
@@ -66,9 +67,9 @@ for RID in "${RUNTIMES[@]}"; do
         -p:PublishSingleFile=true \
         -p:IncludeNativeLibrariesForSelfExtract=true \
         -p:PublishTrimmed=false \
-        -p:DebugType=embedded
+        -p:DebugType=none
 
-    # Symbols are embedded in the single file; drop any stray PDB or createdump helper.
+    # Packages can bring a PDB or a createdump helper of their own; neither is part of the app.
     find "$STAGE_DIR" -name '*.pdb' -delete
     rm -f "$STAGE_DIR"/createdump*
 

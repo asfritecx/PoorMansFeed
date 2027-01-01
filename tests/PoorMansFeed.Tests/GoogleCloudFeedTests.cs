@@ -242,7 +242,7 @@ public sealed class GoogleCloudFeedTests : IDisposable
             "# Generated: 2026-03-19 04:05:06 UTC" + nl +
             "# Entries: 2 (1 confirmed by IPinfo, 1 added without confirmation)" + nl +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + nl +
-            "# IP address data powered by IPinfo (https://ipinfo.io)" + nl +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + nl +
             "34.80.1.0/24" + nl +
             "35.190.1.0/24" + nl;
         byte[] actual = File.ReadAllBytes(path);

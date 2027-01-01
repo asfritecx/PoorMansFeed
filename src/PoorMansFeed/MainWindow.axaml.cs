@@ -5,7 +5,6 @@ using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using GraphiteUi;
 using PoorMansFeed.Core;
 using PoorMansFeed.Core.BlobStorage;
 
@@ -32,6 +31,7 @@ public sealed partial class MainWindow : Window
     private SavedFeedsViewModel? _savedFeeds;
     private RefreshAllRunner? _refreshAll;
     private RefreshTimer? _refreshTimer;
+    private IUiServices? _ui;
     private bool _pagesLoaded;
     // The page frame's minimum as the markup sets it, read before Settings first sets it to 0
     private double? _pageFrameMinHeight;
@@ -104,6 +104,7 @@ public sealed partial class MainWindow : Window
         _savedFeeds = savedFeeds;
         _refreshAll = refreshAll;
         _refreshTimer = refreshTimer;
+        _ui = ui;
         _initializeOnOpen = initializeOnOpen;
         SetDataContext("ToolsPage", google);
         SetDataContext("AzureHeading", azure);
@@ -675,9 +676,16 @@ public sealed partial class MainWindow : Window
             this.FindControl<Button>("DatasetPillButton")?.Focus();
     }
 
-    private async void ShowAboutClicked(object? sender, RoutedEventArgs e)
+    private async void ShowAboutClicked(object? sender, RoutedEventArgs e) => await ShowAboutAsync();
+
+    /// <summary>Opens the About box, for the app bar's button and the macOS app menu alike.</summary>
+    internal async Task ShowAboutAsync()
     {
-        await new AboutDialog().ShowDialog(this);
+        // The app menu is there before this window shows and after it closes, when a dialog over it would throw
+        if (!IsVisible)
+            return;
+
+        await new AboutAppDialog(page => _ui?.OpenWebPageAsync(page) ?? Task.CompletedTask).ShowDialog(this);
     }
 
     private async void ShowHelpClicked(object? sender, RoutedEventArgs e) => await new HelpDialog().ShowDialog(this);

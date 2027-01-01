@@ -3,13 +3,14 @@ using System.Globalization;
 namespace PoorMansFeed.Core;
 
 /// <summary>
-/// Windows hands the URL to ShellExecute, so a page is built only here: a fixed https host and a path from an ASN's
-/// digits or a <see cref="PublicAddress"/>'s checked text. No other string reaches the URL.
+/// Windows hands the URL to ShellExecute, so a page is built only here: a fixed https address, with at most an ASN's
+/// digits or a <see cref="PublicAddress"/>'s checked text added. No other string reaches the URL.
 /// </summary>
 public sealed class WebPage
 {
     private const string IpInfoRoot = "https://ipinfo.io/";
     private const string AbuseIpDbCheckRoot = "https://www.abuseipdb.com/check/";
+    private const string GitHubIssuesPage = "https://github.com/asfritecx/PoorMansFeed/issues";
 
     private WebPage(string uri)
     {
@@ -18,6 +19,9 @@ public sealed class WebPage
 
     /// <summary>The absolute https address of the page.</summary>
     public Uri Uri { get; }
+
+    /// <summary>The application's issues on GitHub, where a user reports a problem. The address carries nothing of theirs.</summary>
+    public static WebPage GitHubIssues { get; } = new(GitHubIssuesPage);
 
     /// <summary>The AS's page on ipinfo.io, such as https://ipinfo.io/AS13335.</summary>
     public static WebPage IpInfoAsn(uint asn) =>

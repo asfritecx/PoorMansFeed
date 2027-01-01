@@ -495,7 +495,7 @@ public sealed class SettingsPageViewModel : ObservableObject, IDisposable, IUnsa
             {
                 if (!_disposed)
                 {
-                    SetReadLinkResult(AppText.Generic, isError: true);
+                    SetReadLinkResult(AppText.GenericOnSettings, isError: true);
                 }
 
                 return;
@@ -793,7 +793,7 @@ public sealed class SettingsPageViewModel : ObservableObject, IDisposable, IUnsa
                         ? AppText.BlobLinkSaveFailedUntested : AppText.BlobLinkSaveFailed));
                     break;
                 default:
-                    SetBlobOutcome(AppText.BlobLinkNotSavedResult(AppText.Generic));
+                    SetBlobOutcome(AppText.BlobLinkNotSavedResult(AppText.GenericOnSettings));
                     break;
             }
         }
@@ -824,7 +824,7 @@ public sealed class SettingsPageViewModel : ObservableObject, IDisposable, IUnsa
             }
             catch (Exception)
             {
-                SetBlobOutcome(AppText.BlobLinkNotRemovedResult(AppText.Generic));
+                SetBlobOutcome(AppText.BlobLinkNotRemovedResult(AppText.GenericOnSettings));
                 return;
             }
 
@@ -894,7 +894,7 @@ public sealed class SettingsPageViewModel : ObservableObject, IDisposable, IUnsa
             if (!_disposed)
             {
                 SetBlobOutcome(result is null
-                    ? new BlobResultLine(AppText.BlobTestFailedTitle, AppText.Generic, BlobResultTone.Error)
+                    ? new BlobResultLine(AppText.BlobTestFailedTitle, AppText.GenericOnSettings, BlobResultTone.Error)
                     : AppText.BlobTestResultLine(result), result is null || FoundByTest(result));
             }
         }

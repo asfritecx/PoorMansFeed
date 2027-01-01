@@ -36,16 +36,16 @@ public sealed class ModSecurityRulesModelTests
         new()
         {
             [ModSecurityRuleFailure.None] = (Prompt(), () => BuildText(Prompt(), Folder, ModSecurityAction.LogOnly)),
-            [ModSecurityRuleFailure.NoFiles] = (Prompt(files: [], ids: []), () => AppText.Generic),
+            [ModSecurityRuleFailure.NoFiles] = (Prompt(files: [], ids: []), () => AppText.ModSecurityRulesNotMade),
             [ModSecurityRuleFailure.NoLocation] = (Prompt("   "), () => AppText.ModSecurityRulesEnterLocation),
             [ModSecurityRuleFailure.LocationInvalid] = (Prompt("etc/lists"), () => LocationLine("etc/lists")),
             [ModSecurityRuleFailure.NotHttps] = (Prompt("http://example.com/lists"),
                 () => LocationLine("http://example.com/lists")),
-            [ModSecurityRuleFailure.FileNameInvalid] = (Prompt(files: ["bad name.txt", "AS1.txt"]), () => AppText.Generic),
-            [ModSecurityRuleFailure.RuleIdOutOfRange] = (Prompt(ids: [0, 10001]), () => AppText.Generic),
+            [ModSecurityRuleFailure.FileNameInvalid] = (Prompt(files: ["bad name.txt", "AS1.txt"]), () => AppText.ModSecurityRulesNotMade),
+            [ModSecurityRuleFailure.RuleIdOutOfRange] = (Prompt(ids: [0, 10001]), () => AppText.ModSecurityRulesNotMade),
             [ModSecurityRuleFailure.SasCanWrite] = (Prompt(Sas("sp=rw&sr=c&se=2026-12-31&sig=x")),
                 () => LocationLine(Sas("sp=rw&sr=c&se=2026-12-31&sig=x"))),
-            [ModSecurityRuleFailure.RuleIdRepeated] = (Prompt(ids: [10000, 10000]), () => AppText.Generic),
+            [ModSecurityRuleFailure.RuleIdRepeated] = (Prompt(ids: [10000, 10000]), () => AppText.ModSecurityRulesNotMade),
             [ModSecurityRuleFailure.SasRightsUnknown] = (Prompt(Sas("sr=c&se=2026-12-31&sig=x")),
                 () => LocationLine(Sas("sr=c&se=2026-12-31&sig=x"))),
             [ModSecurityRuleFailure.SasScopeTooWide] = (Prompt(Sas("sp=r&sr=b&se=2026-12-31&sig=x")),
@@ -225,7 +225,9 @@ public sealed class ModSecurityRulesModelTests
         Assert.False(model.HasExpiry);
 
         model.Location = Folder;
-        Assert.Equal(AppText.Generic, model.PreviewText);
+        Assert.Equal(AppText.ModSecurityRulesNotMade, model.PreviewText);
+        // Issues are public, and the box above this line can hold a link with its signature
+        Assert.EndsWith(" open an issue on GitHub, without a screenshot of this window.", model.PreviewText, StringComparison.Ordinal);
         Assert.True(model.IsProblem);
     }
 

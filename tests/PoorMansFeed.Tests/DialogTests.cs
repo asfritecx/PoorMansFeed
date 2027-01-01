@@ -17,8 +17,8 @@ using PoorMansFeed.Core.FeedExceptions;
 namespace PoorMansFeed.Tests;
 
 /// <summary>
-/// Behaviour of the token, large-range and new addresses dialogs in a headless window: what each control shows, what Save,
-/// Copy and Escape do, and that Enter alone never saves, exports or closes. Each dialog runs modally under a shown owner, as in production.
+/// Behaviour of the token, large-range, new addresses and About dialogs in a headless window: what each control shows, what Save,
+/// Copy and Escape do, and that Enter alone never saves or exports. Each dialog runs modally under a shown owner, as in production.
 /// </summary>
 public sealed class DialogTests
 {
@@ -1006,6 +1006,115 @@ public sealed class DialogTests
 
         menu.Close();
         PressEscape(dialog);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheAboutBoxShowsWhereToReportAProblemAndWhatToLeaveOut()
+    {
+        Window owner = ShownOwner();
+        var dialog = new AboutAppDialog(NoPage);
+        Task result = dialog.ShowDialog(owner);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("To report a problem, open an issue on GitHub:", dialog.FindControl<TextBlock>("ReportText")!.Text);
+        // Selectable, so it can be copied where no browser opens
+        Assert.Equal("github.com/asfritecx/PoorMansFeed/issues", dialog.FindControl<SelectableTextBlock>("IssuesAddress")!.Text);
+        Assert.Equal(
+            "Issues are public, so leave out your API token, your API key, Blob Storage links, screenshots of the Settings page "
+                + "and anything else you wouldn't publish.",
+            dialog.FindControl<TextBlock>("CautionText")!.Text);
+        Assert.Contains("placeholder", dialog.FindControl<TextBlock>("StatusText")!.Classes);
+
+        PressEscape(dialog);
+        Assert.True(result.IsCompleted);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void OpenInBrowserOpensTheAddressTheAboutBoxShows()
+    {
+        Window owner = ShownOwner();
+        var opened = new List<WebPage>();
+        var dialog = new AboutAppDialog(page =>
+        {
+            opened.Add(page);
+            return Task.CompletedTask;
+        });
+        Task result = dialog.ShowDialog(owner);
+        Dispatcher.UIThread.RunJobs();
+
+        Click(dialog.FindControl<Button>("OpenButton")!);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("https://" + dialog.FindControl<SelectableTextBlock>("IssuesAddress")!.Text, Assert.Single(opened).Uri.AbsoluteUri);
+        // A launched browser proves nothing, so the box says nothing and stays open
+        Assert.Contains("placeholder", dialog.FindControl<TextBlock>("StatusText")!.Classes);
+        Assert.False(result.IsCompleted);
+
+        PressEscape(dialog);
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public void AnIssuesPageThatWontOpenShowsItsLineAndMovesNothing()
+    {
+        Window owner = ShownOwner();
+        bool fail = true;
+        var dialog = new AboutAppDialog(_ =>
+            fail ? Task.FromException(new InvalidOperationException("no browser")) : Task.CompletedTask);
+        Task result = dialog.ShowDialog(owner);
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        TextBlock status = dialog.FindControl<TextBlock>("StatusText")!;
+        Button open = dialog.FindControl<Button>("OpenButton")!;
+        double height = dialog.Bounds.Height;
+        Rect button = open.Bounds;
+
+        Click(open);
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+        Assert.Equal(AppText.WebPageOpenFailed, status.Text);
+        Assert.DoesNotContain("placeholder", status.Classes);
+        Assert.False(result.IsCompleted);
+        Assert.Equal(height, dialog.Bounds.Height);
+        Assert.Equal(button, open.Bounds);
+
+        // A page that opens afterwards clears the failure it would otherwise leave standing
+        fail = false;
+        Click(open);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("", status.Text);
+        Assert.Contains("placeholder", status.Classes);
+
+        PressEscape(dialog);
+        owner.Close();
+    }
+
+    // Close is the default button, yet a focused Open in browser takes Enter for itself
+    [AvaloniaFact]
+    public void EnterClosesTheAboutBoxUnlessOpenInBrowserHasTheFocus()
+    {
+        Window owner = ShownOwner();
+        int opened = 0;
+        var dialog = new AboutAppDialog(_ =>
+        {
+            opened++;
+            return Task.CompletedTask;
+        });
+        Task result = dialog.ShowDialog(owner);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(dialog.FindControl<Button>("OpenButton")!.Focus());
+        PressEnter(dialog);
+        Assert.Equal(1, opened);
+        Assert.False(result.IsCompleted);
+
+        Assert.True(dialog.FindControl<SelectableTextBlock>("IssuesAddress")!.Focus());
+        PressEnter(dialog);
+        Assert.Equal(1, opened);
+        Assert.True(result.IsCompleted);
         owner.Close();
     }
 

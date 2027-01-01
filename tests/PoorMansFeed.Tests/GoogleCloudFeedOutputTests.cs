@@ -207,7 +207,7 @@ public sealed class GoogleCloudFeedOutputTests : IDisposable
         "# Generated: 2026-03-19 04:05:06 UTC\n" +
         $"# Entries: {entries} ({confirmed} confirmed by IPinfo, {entries - confirmed} added without confirmation)\n" +
         "# Confirmed against: IPinfo Lite dataset of 2026-10-08\n" +
-        "# IP address data powered by IPinfo (https://ipinfo.io)\n";
+        "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n";
 
     private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
 

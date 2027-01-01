@@ -28,7 +28,7 @@ public interface IAzureFeedService : ICloudFeedService
 
     /// <summary>
     /// Confirms every range of the picked tag against the dataset. Drops IPv6 when IPv6Enabled is off.
-    /// NothingSelected when the tag is not in the catalogue. NoDataset when there is no usable database.
+    /// PickGone when the tag is not in the catalogue. NoDataset when there is no usable database.
     /// </summary>
     Task<CheckResult> CheckAsync(AzureTagCatalogue catalogue, AzureTagSelection selection, CancellationToken ct);
 }

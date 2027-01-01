@@ -151,7 +151,7 @@ public sealed class AwsFeedTests : IDisposable
             "# Generated: 2026-03-19 04:05:06 UTC" + nl +
             "# Entries: 2 (1 confirmed by IPinfo, 1 added without confirmation)" + nl +
             "# Confirmed against: IPinfo Lite dataset of 2026-10-08" + nl +
-            "# IP address data powered by IPinfo (https://ipinfo.io)" + nl +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + nl + "# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + nl +
             "52.80.0.0/24" + nl +
             "52.80.1.0/24" + nl;
         Assert.Equal(Encoding.UTF8.GetBytes(expected), File.ReadAllBytes(written.Files[0]));

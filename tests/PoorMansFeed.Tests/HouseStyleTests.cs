@@ -126,6 +126,22 @@ public sealed partial class HouseStyleTests
             ". State the rule itself instead of the number it was given.");
     }
 
+    [Fact]
+    public void NoTextSendsTheUserToAnInternalTeam()
+    {
+        string project = UiProjectDirectory();
+        var offenders = Directory
+            .EnumerateFiles(project, "*", SearchOption.AllDirectories)
+            .Where(file => Path.GetExtension(file) is ".cs" or ".axaml")
+            .Select(file => Path.GetRelativePath(project, file))
+            .Where(file => !file.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
+            .Where(file => File.ReadAllText(Path.Combine(project, file)).Contains("Infra Team", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        Assert.True(offenders.Count == 0, "A team the user can't reach is named in: " + string.Join(", ", offenders) +
+            ". The app is public, so end the message with AppText.TryAgain, which names GitHub issues.");
+    }
+
     // A doc comment's line holding only tags, such as <summary> or </summary>, isn't a line of its text
     [GeneratedRegex(@"^(?:\s*</?[A-Za-z][^>]*>)*\s*$")]
     private static partial Regex TagsOnly();
@@ -264,6 +280,28 @@ public sealed partial class HouseStyleTests
     }
 
     [AvaloniaFact]
+    public void TheAboutBoxNamesTheLicenceTheAppIsReleasedUnder()
+    {
+        var about = new AboutAppDialog();
+        about.Show();
+
+        TextBlock notice = about.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("quaternary"));
+        Assert.Equal("Released under the MIT licence", notice.Text);
+        Assert.StartsWith("MIT License", File.ReadAllText(Path.Combine(SolutionDirectory(), "LICENSE")));
+        about.Close();
+    }
+
+    // The two places that say where to report a problem, and what to leave out of a public issue
+    [Fact]
+    public void TheAboutBoxAndTheReadmeSayTheSameAboutIssues()
+    {
+        string readme = File.ReadAllText(Path.Combine(SolutionDirectory(), "README.md"));
+
+        Assert.Contains("[open an issue](" + WebPage.GitHubIssues.Uri.AbsoluteUri + ")", readme, StringComparison.Ordinal);
+        Assert.Contains(AppText.AboutIssuesCaution, readme, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
     public void DialogButtonsCentreTheirLabels()
     {
         // Fluent stretches a button's content, so without the kit's Button style a label sits at the left of an 88px button
@@ -332,6 +370,7 @@ public sealed partial class HouseStyleTests
             "8.8.8.8", "Copied 1 address"),
             _ => Task.CompletedTask, _ => Task.CompletedTask);
         yield return new HelpDialog();
+        yield return new AboutAppDialog();
         yield return new ConfigureFeedsDialog();
         yield return new DatasetUpdateWindow();
         yield return new ModSecurityRulesDialog(new ModSecurityRulesModel(new ModSecurityRulesPrompt(

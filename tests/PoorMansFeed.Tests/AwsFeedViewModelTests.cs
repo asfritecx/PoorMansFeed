@@ -285,7 +285,7 @@ public sealed class AwsFeedViewModelTests : IDisposable
 
     [Theory]
     [InlineData(AwsSourceFailure.Offline, "The AWS IP ranges couldn't be loaded. Check the network connection, then try again.")]
-    [InlineData(AwsSourceFailure.ServiceError, "The AWS IP ranges couldn't be loaded. Please try again or contact the Infra Team.")]
+    [InlineData(AwsSourceFailure.ServiceError, "The AWS IP ranges couldn't be loaded. Please try again or open an issue on GitHub.")]
     [InlineData(AwsSourceFailure.FileUnreadable, "The AWS IP ranges couldn't be read.")]
     public async Task With_Nothing_Cached_And_No_File_The_Lists_Are_Empty_Check_Is_Off_And_The_Reason_Shows(
         AwsSourceFailure failure, string expected)

@@ -3,7 +3,7 @@ using System.Net;
 
 namespace PoorMansFeed.Core.FeedExceptions;
 
-/// <summary>A network that no Fortigate feed may block, with the operator's note on why.</summary>
+/// <summary>A network that no feed may block, with the operator's note on why.</summary>
 public sealed record ExceptionEntry
 {
     public const int MaxNoteLength = 200;

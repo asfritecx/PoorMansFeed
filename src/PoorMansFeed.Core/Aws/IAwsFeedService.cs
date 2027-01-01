@@ -28,7 +28,7 @@ public interface IAwsFeedService : ICloudFeedService
 
     /// <summary>
     /// Confirms every range of the picked service and region (every region when Region is null). Drops IPv6 when
-    /// IPv6Enabled is off; NothingSelected when the pick isn't in the catalogue, NoDataset with no usable database.
+    /// IPv6Enabled is off; PickGone when the pick isn't in the catalogue, NoDataset with no usable database.
     /// </summary>
     Task<CheckResult> CheckAsync(AwsRangeCatalogue catalogue, AwsSelection selection, CancellationToken ct);
 }

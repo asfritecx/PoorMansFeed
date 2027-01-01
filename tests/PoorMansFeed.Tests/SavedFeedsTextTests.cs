@@ -91,7 +91,7 @@ public sealed class SavedFeedsTextTests
                      AppText.SavedFeedsUnavailable);
         Assert.Equal("The change history can't be used, because the app data folder couldn't be created",
                      AppText.HistoryUnavailable);
-        Assert.Equal("The saved feeds couldn't be read. Please contact the Infra Team.", AppText.SavedFeedsReadFailed);
+        Assert.Equal("The saved feeds couldn't be read. Please open an issue on GitHub.", AppText.SavedFeedsReadFailed);
         Assert.Equal("No feed is saved yet. A feed is saved each time it is written from its page.",
                      AppText.SavedFeedsEmpty);
         Assert.Equal("1 saved feed", AppText.SavedFeedsSummary(1));
@@ -109,7 +109,7 @@ public sealed class SavedFeedsTextTests
         Assert.Equal("Last 30 days", AppText.HistoryLast30Days);
         Assert.Equal("Enter an address such as 203.0.113.7 or a network such as 203.0.113.0/24.",
                      AppText.HistorySearchInvalid);
-        Assert.Equal("The change history couldn't be read. Please try again or contact the Infra Team.",
+        Assert.Equal("The change history couldn't be read. Please try again or open an issue on GitHub.",
                      AppText.HistoryReadFailed);
     }
 
@@ -167,7 +167,7 @@ public sealed class SavedFeedsTextTests
         Assert.Equal(AppText.Generic,
                      AppText.SavedFeedRetireLine(new((RetireFailure)99, "", [], null, [], null), "AS64500"));
 
-        Assert.Equal("The feed couldn't be retired. Please try again or contact the Infra Team.",
+        Assert.Equal("The feed couldn't be retired. Please try again or open an issue on GitHub.",
                      AppText.SavedFeedRetireLine(new(RetireFailure.WriteFailed, "", [], null, [], null), "AS64500"));
         var partway = new RetireResult(RetireFailure.WriteFailed, Folder, [fortigate], modsecurity, [modsecurity],
                                        new FeedRecordResult(FeedSaveOutcome.StorageError, HistoryOutcome.Recorded));
@@ -175,7 +175,7 @@ public sealed class SavedFeedsTextTests
         Assert.Equal("modsecurity" + sep + "AS64500_ipv4.txt couldn't be emptied. fortigate" + sep
                      + "AS64500_ipv4.txt was emptied before the failure. The old modsecurity" + sep
                      + "AS64500_ipv4.txt was left as it was. The "
-                     + "saved feed couldn't be updated. Please try again or contact the Infra Team.",
+                     + "saved feed couldn't be updated. Please try again or open an issue on GitHub.",
                      AppText.SavedFeedRetireLine(partway, "AS64500"));
     }
 
@@ -186,21 +186,21 @@ public sealed class SavedFeedsTextTests
                      AppText.SavedFeedRemoveLine(SavedFeedsFailure.None, "AS64500"));
         Assert.Equal("Nothing was removed \u2014 the AS64500 feed isn't saved any more",
                      AppText.SavedFeedRemoveLine(SavedFeedsFailure.NotFound, "AS64500"));
-        Assert.Equal("The saved feeds couldn't be read, so nothing was removed. Please try again or contact the "
-                     + "Infra Team.",
+        Assert.Equal("The saved feeds couldn't be read, so nothing was removed. Please try again or open an "
+                     + "issue on GitHub.",
                      AppText.SavedFeedRemoveLine(SavedFeedsFailure.Unavailable, "AS64500"));
         Assert.Equal(AppText.SavedFeedRemoveChanged("AS64500"), AppText.SavedFeedRemoveLine(SavedFeedsFailure.Changed, "AS64500"));
         SavedFeedsFailure[] others = [SavedFeedsFailure.TooMany, SavedFeedsFailure.StorageError, (SavedFeedsFailure)99];
         foreach (SavedFeedsFailure failure in others)
         {
-            Assert.Equal("The AS64500 feed couldn't be removed. Please try again or contact the Infra Team.",
+            Assert.Equal("The AS64500 feed couldn't be removed. Please try again or open an issue on GitHub.",
                          AppText.SavedFeedRemoveLine(failure, "AS64500"));
         }
 
         Assert.Equal("Change history cleared", AppText.HistoryClearLine(HistoryState.Missing));
         foreach (HistoryState state in Enum.GetValues<HistoryState>().Where(state => state != HistoryState.Missing))
         {
-            Assert.Equal("The change history couldn't be cleared. Please try again or contact the Infra Team.",
+            Assert.Equal("The change history couldn't be cleared. Please try again or open an issue on GitHub.",
                          AppText.HistoryClearLine(state));
         }
     }
@@ -357,7 +357,8 @@ public sealed class SavedFeedsTextTests
                      + "Google Cloud, Azure or AWS Lookup, and the AbuseIPDB feed. Saved feeds, in the list on the left, "
                      + "lists them. Retire feed rewrites a feed's files with no addresses in both folders, whatever is "
                      + "ticked, until the feed is written again from its page. Remove forgets a saved feed and leaves "
-                     + "its files as they are. Change history, under it in the list, lists every address or network "
+                     + "its files on this computer as they are; for a retired feed it also deletes the empty files "
+                     + "uploaded to Blob Storage, when the upload link can delete. Change history, under it in the list, lists every address or network "
                      + "each write added or removed, what started it and why an entry was removed. Search it by address "
                      + "or network, narrow it by feed and period, or delete it with Clear history. Refresh all, on "
                      + "the Saved feeds page, brings every saved feed up to date: it updates the IPinfo dataset when a "
@@ -427,8 +428,8 @@ public sealed class SavedFeedsTextTests
         Assert.Equal("next refresh 23:59 UTC",
                      AppText.RefreshDueClause(new DateTimeOffset(2026, 11, 2, 0, 0, 20, TimeSpan.Zero),
                                               new DateTimeOffset(2026, 11, 1, 23, 59, 0, TimeSpan.Zero), false));
-        Assert.Equal("refresh waiting for other work", AppText.RefreshDueClause(Noon, Noon.AddMinutes(-3), true));
-        Assert.Equal("2 saved feeds" + Dot + "refresh waiting for other work",
+        Assert.Equal("refresh due, waiting to start", AppText.RefreshDueClause(Noon, Noon.AddMinutes(-3), true));
+        Assert.Equal("2 saved feeds" + Dot + "refresh due, waiting to start",
                      AppText.SavedFeedsSummary(2, Noon, Noon.AddMinutes(-3), isWaiting: true));
     }
 

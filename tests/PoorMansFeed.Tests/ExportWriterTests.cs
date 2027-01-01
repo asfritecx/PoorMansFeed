@@ -55,7 +55,7 @@ public sealed class ExportWriterTests
             "+----------------+---------------+----+-----------+------------+\n" +
             "  2 row(s)\n" +
             "\n" +
-            "IP address data powered by IPinfo (https://ipinfo.io)\n");
+            "IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\nSubject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\nSelected and reformatted from IPinfo Lite by PoorMansFeed\n");
 
         Assert.Equal(Path.Combine(temp.Folder, "AS15169.txt"), path);
         Assert.Equal(expected, File.ReadAllText(path));
@@ -95,7 +95,7 @@ public sealed class ExportWriterTests
             "# Address Family: IPv4\n" +
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 2\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n" +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n" +
             "8.8.8.0/24\n" +
             "1.1.1.0/24\n", v4);
 
@@ -122,7 +122,7 @@ public sealed class ExportWriterTests
             "# Address Family: IPv4/IPv6\n" +
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 2\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n" +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n" +
             "8.8.8.0/24\n" +
             "2a02:26f0::/29\n", File.ReadAllText(path));
     }
@@ -208,7 +208,7 @@ public sealed class ExportWriterTests
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 2\n" +
             "# Exceptions: 1 range cut, 1 removed\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n" +
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n" +
             "8.8.8.128/25\n" +
             "1.1.1.0/24\n", File.ReadAllText(written.Files[0]));
         // An untouched line keeps the dataset's spelling; the pieces of a cut one are canonical
@@ -313,7 +313,9 @@ public sealed class ExportWriterTests
         Assert.Contains("| 8.8.8.8/32 ", text);
         Assert.Contains("| 2001:4860::8888/128 ", text);
         Assert.Contains("  4 row(s)" + Environment.NewLine, text);
-        Assert.EndsWith("(https://ipinfo.io)" + Environment.NewLine, text);
+        Assert.EndsWith("licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)" + Environment.NewLine +
+                        "Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service" + Environment.NewLine +
+                        "Selected and reformatted from IPinfo Lite by PoorMansFeed" + Environment.NewLine, text);
     }
 
     [Fact]
@@ -356,7 +358,7 @@ public sealed class ExportWriterTests
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 0\n" +
             "# Exceptions: 0 ranges cut, 1 removed\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n";
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n";
         Assert.Equal("# PoorMansFeed - Fortigate Threat Feed\n" + body, File.ReadAllText(fortigate[1]));
         Assert.EndsWith(body, File.ReadAllText(modSecurity[1]), StringComparison.Ordinal);
         foreach (string file in written.Files)
@@ -413,7 +415,7 @@ public sealed class ExportWriterTests
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 0\n" +
             "# Left out: 1 range covering every address: ::/0\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n",
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n",
             File.ReadAllText(first[1]));
         Assert.Equal(["2a02:26f0::/29"], written.Changes[1].IPv6.Removed);
 
@@ -445,7 +447,7 @@ public sealed class ExportWriterTests
             "# Address Family: IPv4\n" +
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 0\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n",
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n",
             File.ReadAllText(first[0]));
         Assert.Equal(["8.8.8.0/24"], written.Changes[0].IPv4.Removed);
         Assert.Equal(File.ReadAllBytes(ipv6Only[0]), File.ReadAllBytes(first[1]));
@@ -478,7 +480,7 @@ public sealed class ExportWriterTests
             "# Generated: 2026-03-04 05:06:07 UTC\n" +
             "# Entries: 0\n" +
             "# Exceptions: 0 ranges cut, 2 removed\n" +
-            "# IP address data powered by IPinfo (https://ipinfo.io)\n",
+            "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n",
             File.ReadAllText(first[0]));
         Assert.Equal(["8.8.8.0/24"], combined.Changes[0].IPv4.Removed);
         Assert.Equal(["2a02:26f0::/29"], combined.Changes[0].IPv6.Removed);
@@ -798,15 +800,15 @@ public sealed class ExportWriterTests
         FeedGoldenHashes.AssertPinned(split ? "ASN split" : "ASN combined", temp.Folder, split
             ? new Dictionary<string, string>
             {
-                ["fortigate/AS15169_ipv4.txt"] = "08d8a4cf58d31f2a5fa162c8478f9cfc74ae2f27ed6a61e2f52f881c99d835cf",
-                ["fortigate/AS15169_ipv6.txt"] = "8e5ab3166c3c964589957d602a3f9df0fab9b93c77b23589b3a5d3c4acb7d39c",
-                ["modsecurity/AS15169_ipv4.txt"] = "4d31fb926b189917e45c197934611ad6a233021d1292d6ab02bf62f6c9b5e313",
-                ["modsecurity/AS15169_ipv6.txt"] = "fa462e13245a3ecb73db9ba11f2bcbc21f915d73e823dbacd29f339e90816c85",
+                ["fortigate/AS15169_ipv4.txt"] = "0550b61b2f437a8de828fbd2089ecc958f39ebb361bd3a04fb307558fe04c4bc",
+                ["fortigate/AS15169_ipv6.txt"] = "a9332e4d641b851c9ada948f0f69bd65016b323fcee48f90232bb7a64fcb5512",
+                ["modsecurity/AS15169_ipv4.txt"] = "443ac5a5f34dce29167d3e1df547cd9be4d1cf69b5117090499520e26af3d0a8",
+                ["modsecurity/AS15169_ipv6.txt"] = "965a7badec35fb739eb82c073bbe45ae7fb3f185a814edda5788f6334dc2c406",
             }
             : new Dictionary<string, string>
             {
-                ["fortigate/AS15169.txt"] = "d5c52c5728b8c4b94c1572d14bf8066f3f8e23d581e5b65aaef46e66caf8cb7d",
-                ["modsecurity/AS15169.txt"] = "c95a9abea9281a8d184e2aed13286b390e06e2b5048e9c812af0277eebb944c0",
+                ["fortigate/AS15169.txt"] = "da2b45e18bd4e6f69f8ae496686c122ee224c972fa74ac71c5f06b9f80842f23",
+                ["modsecurity/AS15169.txt"] = "6a1890d3f84c6ab6a5ed9f0473004700e986be8ba0fa760c7f558c97cb038ee5",
             });
     }
 
@@ -832,10 +834,10 @@ public sealed class ExportWriterTests
         Assert.Contains("# Exceptions: 0 ranges cut, 1 removed", ipv6);
         FeedGoldenHashes.AssertPinned("ASN split, header-only", split.Folder, new Dictionary<string, string>
         {
-            ["fortigate/AS15169_ipv4.txt"] = "8c515b0228b480788fea4eaa785f94107254d12478c36f43a80834c57536b80d",
-            ["fortigate/AS15169_ipv6.txt"] = "777f8366e71d6446df766f11394fb911eb45904b37cea0be341f7df771e82282",
-            ["modsecurity/AS15169_ipv4.txt"] = "cdb960b1a88c169a01e95f0f8c827b64f66a4badb0fb672afef32e94be6c71bc",
-            ["modsecurity/AS15169_ipv6.txt"] = "697c7b9cb33260f36725a7e664a6c33c30e451aeb2380dff8a78b3e5fe15f0e7",
+            ["fortigate/AS15169_ipv4.txt"] = "0fd4775fd5922a0dbb9f436668b50d4473352fcd6d21ba56cdaf5a4951173ffc",
+            ["fortigate/AS15169_ipv6.txt"] = "12f72cabaef0fa751e5880da97daac388c6b07920d1d24b821b312f29c43ad84",
+            ["modsecurity/AS15169_ipv4.txt"] = "c1cb645466d4e1ec30b6fc4b7eccc680d7c54b5ab98c6c9d498fbaac3c8659e9",
+            ["modsecurity/AS15169_ipv6.txt"] = "a2fd98d017ef475f26e7f6b890de0fbcd0f9319f6be6d3960413f36407419a3e",
         });
 
         using var combined = new ExportTempFolder();
@@ -848,8 +850,8 @@ public sealed class ExportWriterTests
         Assert.Contains("# Entries: 0", File.ReadAllLines(Path.Combine(combined.Folder, "fortigate", "AS15169.txt")));
         FeedGoldenHashes.AssertPinned("ASN combined, header-only", combined.Folder, new Dictionary<string, string>
         {
-            ["fortigate/AS15169.txt"] = "014dba7e0a85fe7226c895b4fbad626b7451c086e2e390a992c16051a9e988ec",
-            ["modsecurity/AS15169.txt"] = "8504867084f2a61a6dcd490382b64abd5c23a0dac5cfad85f494ca44fb38c42a",
+            ["fortigate/AS15169.txt"] = "f2a67ebf59f451ec055b5445eaa745ae636da7908ea312042df4aba1882fdc91",
+            ["modsecurity/AS15169.txt"] = "297cdb4e18c6a0b156380c2d9af1cfc8eb3fe520231793079a15b12dac088cff",
         });
     }
 

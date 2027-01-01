@@ -12,12 +12,12 @@ The packages come from NuGet the first time you build.
 
 ## Getting a release's source
 
-Each release's source is the commit its tag points to, and `main` holds the latest release. Releases tagged before this file was added have no copy of it, and build the same way:
+Each release's source is the commit its tag points to, and `main` holds the latest release. The last line below is only for a particular release: put its tag in place of `v1.4.3`. Releases tagged before this file was added have no copy of it, and build the same way:
 
 ```bash
 git clone https://github.com/asfritecx/PoorMansFeed.git
 cd PoorMansFeed
-git checkout v1.4.2      # or any release's tag
+git checkout v1.4.3      # a particular release
 ```
 
 ## Run, build and test
@@ -31,7 +31,7 @@ dotnet test                                # run the tests
 - `dotnet build --warnaserror` fails on any warning, nullable warnings included.
 - A Release build fails on a package with a known vulnerability (NuGet's audit warnings NU1901 to NU1904 are errors).
 - Package versions are locked in each project's `packages.lock.json`. After changing a package, run `dotnet restore` and check the lock file's changes. After a change to `SQLite`, `SQLitePCLRaw.bundle_e_sqlite3` or `Microsoft.Data.Sqlite`, run `dotnet restore --force-evaluate` instead: a plain restore keeps the old native SQLite package in the app's and the tests' lock files.
-- Some tests are skipped where they don't apply, so a run shows skips on every platform: the DPAPI tests run only on Windows, the file permission tests only on macOS and Linux (a few, which use `chflags` or `chmod +a`, only on macOS), and the symbolic link tests only where the account can make links. The macOS keychain tests run only when `POORMANSFEED_KEYCHAIN_TESTS=1` is set, and they use keychain items of their own.
+- Some tests are skipped where they don't apply, so a run shows skips on every platform: the DPAPI tests run only on Windows, the file permission tests only on macOS and Linux (a few, which use `chflags` or `chmod +a`, only on macOS), and the symbolic link tests only where the account can make links. The macOS keychain tests run only when `POORMANSFEED_KEYCHAIN_TESTS=1` is set, and they use keychain items of their own. The Blob Storage tests against Azurite, Microsoft's local storage emulator, run only when `POORMANSFEED_AZURITE_TESTS=1` is set, with `POORMANSFEED_AZURITE_BLOB_ENDPOINT` set to the running emulator's `http://127.0.0.1:<port>/<account>`, and its account and key in `POORMANSFEED_AZURITE_ACCOUNT` and `POORMANSFEED_AZURITE_KEY`.
 
 ## Release files
 

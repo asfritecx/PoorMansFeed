@@ -9,7 +9,7 @@ public static class AbuseIpDbLimits
     /// <summary>The highest abuse confidence score; the lowest is 0.</summary>
     public const int MaxScore = 100;
 
-    /// <summary>How many days an address stays in the rolling list after the last download that listed it, by default.</summary>
+    /// <summary>How many days back from the last download the feed takes listings, by default.</summary>
     public const int DefaultKeepDays = 30;
 
     /// <summary>The fewest keep days the setting allows.</summary>

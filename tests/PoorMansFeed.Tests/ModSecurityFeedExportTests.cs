@@ -130,7 +130,7 @@ public sealed class ModSecurityFeedExportTests
         Assert.Equal(2, write.ExceptionRemovals);
         Assert.Equal([fortigateV6, modSecurityV6], write.EmptiedFiles);
         foreach (string file in write.EmptiedFiles)
-            Assert.EndsWith("# Entries: 0\n# Exceptions: 0 ranges cut, 1 removed\n# IP address data powered by IPinfo (https://ipinfo.io)\n",
+            Assert.EndsWith("# Entries: 0\n# Exceptions: 0 ranges cut, 1 removed\n# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n",
                             File.ReadAllText(file));
         Assert.Equal(AfterFirstLine(File.ReadAllText(fortigateV6)), AfterFirstLine(File.ReadAllText(modSecurityV6)));
         foreach (string file in new[] { fortigateV4, modSecurityV4 })
@@ -257,7 +257,7 @@ public sealed class ModSecurityFeedExportTests
             bool v6 = file.EndsWith("_ipv6.txt", StringComparison.Ordinal);
             string leftOut = v6 ? "::/0" : "0.0.0.0/0";
             Assert.Contains("# Entries: 1\n# Left out: 1 range covering every address: " + leftOut
-                            + "\n# IP address data powered by IPinfo (https://ipinfo.io)\n", text);
+                            + "\n# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n", text);
         }
 
         // Combined, the line names both after the exceptions line
@@ -265,7 +265,7 @@ public sealed class ModSecurityFeedExportTests
         Assert.Equal(2, combined.WholeRangesLeftOut);
         Assert.All(combined.Files, file => Assert.EndsWith(
             "# Entries: 2\n# Exceptions: 1 range cut, 0 removed\n# Left out: 2 ranges covering every address: 0.0.0.0/0 and ::/0\n"
-            + "# IP address data powered by IPinfo (https://ipinfo.io)\n8.8.8.128/25\n2001:4860::/32\n", File.ReadAllText(file)));
+            + "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n8.8.8.128/25\n2001:4860::/32\n", File.ReadAllText(file)));
 
         // An IPv6 family the settings leave out counts nothing and names nothing
         FeedWrite noV6 = Write(temp.Folder, [WholeV6, GoogleV4], Types(true, false) with { FortigateIncludeIPv6 = false });
@@ -281,7 +281,7 @@ public sealed class ModSecurityFeedExportTests
                       onlyWholeV6[1]], onlyWhole.Files);
         Assert.Equal(onlyWholeV6, onlyWhole.EmptiedFiles);
         Assert.All(onlyWholeV6, file => Assert.EndsWith("# Entries: 0\n# Left out: 1 range covering every address: ::/0\n"
-                                                        + "# IP address data powered by IPinfo (https://ipinfo.io)\n", File.ReadAllText(file)));
+                                                        + "# IP address data powered by IPinfo (https://ipinfo.io), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)\n# Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service\n# Selected and reformatted from IPinfo Lite by PoorMansFeed\n", File.ReadAllText(file)));
 
         // The report keeps the row
         string report = ExportWriter.WriteAsnReport(temp.Folder, "AS15169", "Google LLC", rows, FixedUtc);

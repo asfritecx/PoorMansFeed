@@ -10,14 +10,14 @@ public sealed record AppPaths(string DataFolder, string DefaultExportFolder)
     public string LockPath         => Path.Combine(DataFolder, "ipinfo.lock");
     public string SettingsPath     => Path.Combine(DataFolder, "settings.json");
 
-    /// <summary>The networks no Fortigate feed may block, with the operator's notes.</summary>
+    /// <summary>An earlier version's exceptions file, moved into the config file once.</summary>
     public string ExceptionsPath   => Path.Combine(DataFolder, "exceptions.json");
 
-    /// <summary>A copy of an exceptions file that couldn't be read, kept before a save replaces it.</summary>
+    /// <summary>An exceptions file that couldn't be read, moved here by Start without exceptions.</summary>
     public const string UnreadableExceptionsFileName = "exceptions.unreadable.json";
     public string UnreadableExceptionsPath => Path.Combine(DataFolder, UnreadableExceptionsFileName);
 
-    /// <summary>The sealed settings, feed exceptions and AbuseIPDB download accounting. Only its store opens it.</summary>
+    /// <summary>The sealed settings, exceptions, counts, saved feeds and records. Only its store opens it.</summary>
     public const string ConfigFileName = "config.db";
     public string ConfigPath => Path.Combine(DataFolder, ConfigFileName);
 

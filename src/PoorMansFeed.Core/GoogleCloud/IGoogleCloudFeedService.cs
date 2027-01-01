@@ -22,7 +22,7 @@ public interface IGoogleCloudFeedService : ICloudFeedService
 
     /// <summary>
     /// Selects the prefixes the pick matches, drops IPv6 when IPv6Enabled is off, confirms each against the
-    /// dataset and classifies it. NoDataset when there is no usable database.
+    /// dataset and classifies it. PickGone when a scope it names isn't in the catalogue, NoDataset with no database.
     /// </summary>
     Task<CheckResult> CheckAsync(CloudRangeCatalogue catalogue, RegionSelection selection, CancellationToken ct);
 }

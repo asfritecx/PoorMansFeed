@@ -24,13 +24,13 @@ public sealed class ResultLineFolderTests
         Assert.Equal(Named("modsecurity", "AWS_EC2_all_ipv4.txt") + " couldn't be written. "
             + Named("fortigate", "AWS_EC2_all_ipv4.txt") + " and " + Named("fortigate", "AWS_EC2_all_ipv6.txt")
             + " were written before the failure. The old " + Named("modsecurity", "AWS_EC2_all_ipv4.txt")
-            + " was left as it was. Please try again or contact the Infra Team.", line);
+            + " was left as it was. Please try again or open an issue on GitHub.", line);
     }
 
     [Fact]
     public void A_Path_With_No_Folder_Is_Named_Bare()
     {
-        Assert.Equal("a.txt couldn't be written. Please try again or contact the Infra Team.",
+        Assert.Equal("a.txt couldn't be written. Please try again or open an issue on GitHub.",
             AppText.CloudWriteFailedLine("a.txt", [], null, unsaved: false));
         Assert.Equal(Dash + Named("fortigate", "a.txt") + " and b.txt were emptied",
             AppText.FilesEmptied([Fortigate("a.txt"), "b.txt"]));
@@ -42,8 +42,8 @@ public sealed class ResultLineFolderTests
         string report = Path.Combine(Exports, "AS15169.txt");
 
         Assert.Equal(Named("modsecurity", "AS15169_ipv4.txt") + " couldn't be written. AS15169.txt and "
-            + Named("fortigate", "AS15169_ipv4.txt") + " were written before the failure. Please try again or contact "
-            + "the Infra Team.",
+            + Named("fortigate", "AS15169_ipv4.txt") + " were written before the failure. Please try again or open "
+            + "an issue on GitHub.",
             AppText.ExportFileFailed(ModSecurity("AS15169_ipv4.txt"), [report, Fortigate("AS15169_ipv4.txt")], null, false));
     }
 
@@ -56,10 +56,10 @@ public sealed class ResultLineFolderTests
         string combined = Path.Combine(folder, "modsecurity", "AS15169.txt");
 
         Assert.Equal("AS15169.txt couldn't be written. The old AS15169.txt and " + Named("modsecurity", "AS15169.txt")
-            + " were left as they were. Please try again or contact the Infra Team.",
+            + " were left as they were. Please try again or open an issue on GitHub.",
             AppText.ExportFileFailed(report, [], [report, combined], false));
         Assert.Equal(Named("modsecurity", "AS15169.txt") + " couldn't be written. AS15169.txt was written before the "
-            + "failure. Please try again or contact the Infra Team.",
+            + "failure. Please try again or open an issue on GitHub.",
             AppText.ExportFileFailed(combined, [report], null, false));
     }
 
@@ -107,8 +107,8 @@ public sealed class ResultLineFolderTests
 
         Assert.Equal(Named("modsecurity", "AbuseIPDB_rolling_ipv4.txt") + " couldn't be written. "
             + Named("fortigate", "AbuseIPDB_rolling_ipv4.txt") + " was written before the failure. The old "
-            + Named("modsecurity", "AbuseIPDB_rolling_ipv4.txt") + " was left as it was. Please try again or contact the "
-            + "Infra Team.", AppText.AbuseFeedWriteFailureLine(failed, 30, ipv6Enabled: true));
+            + Named("modsecurity", "AbuseIPDB_rolling_ipv4.txt") + " was left as it was. Please try again or open an "
+            + "issue on GitHub.", AppText.AbuseFeedWriteFailureLine(failed, 30, ipv6Enabled: true));
     }
 
     [Fact]

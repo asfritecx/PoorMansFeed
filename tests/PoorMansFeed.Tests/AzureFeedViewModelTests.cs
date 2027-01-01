@@ -254,7 +254,7 @@ public sealed class AzureFeedViewModelTests : IDisposable
 
     [Theory]
     [InlineData(AzureSourceFailure.Offline, "The Azure service tags couldn't be loaded. Check the network connection, then try again.")]
-    [InlineData(AzureSourceFailure.ServiceError, "The Azure service tags couldn't be loaded. Please try again or contact the Infra Team.")]
+    [InlineData(AzureSourceFailure.ServiceError, "The Azure service tags couldn't be loaded. Please try again or open an issue on GitHub.")]
     [InlineData(AzureSourceFailure.PageUnreadable, "The Azure service tags couldn't be read.")]
     [InlineData(AzureSourceFailure.FileUnreadable, "The Azure service tags couldn't be read.")]
     public async Task With_Nothing_Cached_And_No_File_The_Lists_Are_Empty_Check_Is_Off_And_The_Reason_Shows(

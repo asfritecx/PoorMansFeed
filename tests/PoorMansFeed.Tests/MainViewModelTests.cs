@@ -102,6 +102,12 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public void ASettingsFileThatCantBeWrittenSaysWhatToTryAndThenWhereToReportIt() =>
+        Assert.Equal("PoorMansFeed couldn't start. Its settings file, config.db, couldn't be opened or written. Check that the app data "
+            + "folder isn't read-only, then relaunch the application. If it still can't start, please open an issue on GitHub.",
+            AppText.StopText(StartupFailure.ConfigStorageError));
+
+    [Fact]
     public async Task StorageUnavailableShowsTheStartupErrorAndNoCommandRuns()
     {
         var service = new FakeIpInfoService { StartupResult = new StartupResult(StartupFailure.StorageUnavailable, null, false) };
@@ -113,7 +119,7 @@ public sealed class MainViewModelTests
 
         Assert.True(vm.IsStopped);
         Assert.Equal("Data folder unavailable", vm.StopTitle);
-        Assert.Equal("PoorMansFeed couldn't start. Its data folder couldn't be created. Please contact the Infra Team for assistance.", vm.StopText);
+        Assert.Equal("PoorMansFeed couldn't start. Its data folder couldn't be created. Please open an issue on GitHub.", vm.StopText);
         Assert.False(vm.UpdateDatasetCommand.CanExecute(null));
         Assert.False(vm.SearchCommand.CanExecute(null));
         Assert.False(vm.ExportCommand.CanExecute(null));
@@ -272,6 +278,13 @@ public sealed class MainViewModelTests
         Assert.Contains("Or fix exceptions.json", AppText.ExceptionsImportUnreadable);
         Assert.StartsWith("If config.db is back in the app data folder, it is opened as it is. Otherwise a new settings file is made: ",
                           AppText.StartFreshMissingBody);
+        // Both name what the new config.db starts without, what has to be done again and what is kept
+        Assert.All([AppText.StartFreshBody, AppText.StartFreshMissingBody], body => Assert.Contains(
+            "the settings go back to their defaults, the exceptions must be entered again, the saved feeds and the "
+            + "ModSecurity rule ids are forgotten, and the download counts start again. If you upload to Blob Storage, "
+            + "uploads wait until you press Test again. The feed files, the dataset, the AbuseIPDB list, the change history, "
+            + "your API keys and the Blob Storage upload link are kept.", body));
+        Assert.Contains("the default settings, no exceptions and no saved feeds.", AppText.ConfigMissing);
         Assert.StartsWith("exceptions.json is kept as exceptions.unreadable.json in the app data folder, in place of any older copy. ",
                           AppText.StartWithoutOldExceptionsBody);
         // The stop's action line is 506 px wide and Generic fits it; fewer characters is only a stand-in for the width
@@ -632,7 +645,7 @@ public sealed class MainViewModelTests
         await vm.StartFreshCommand.ExecuteAsync(null);
 
         Assert.True(vm.IsStopped);
-        Assert.Equal("The settings file couldn't be replaced. Please try again or contact the Infra Team.", vm.StopActionText);
+        Assert.Equal("The settings file couldn't be replaced. Please try again or open an issue on GitHub.", vm.StopActionText);
         Assert.True(vm.HasStopAction);
         Assert.True(vm.IsStopActionError);
         Assert.True(vm.CanStartFresh);
@@ -764,7 +777,7 @@ public sealed class MainViewModelTests
         await vm.StartWithoutOldExceptionsCommand.ExecuteAsync(null);
 
         Assert.True(vm.IsStopped);
-        Assert.Equal("exceptions.json couldn't be moved. Please try again or contact the Infra Team.", vm.StopActionText);
+        Assert.Equal("exceptions.json couldn't be moved. Please try again or open an issue on GitHub.", vm.StopActionText);
         Assert.True(vm.IsStopActionError);
         Assert.True(vm.StartWithoutOldExceptionsCommand.CanExecute(null));
     }
@@ -932,7 +945,7 @@ public sealed class MainViewModelTests
             (new UpdateCheckResult(UpdateCheckOutcome.Offline),
                 "The update check couldn't be completed. Check the network connection, then choose Check for updates again."),
             (new UpdateCheckResult(UpdateCheckOutcome.ServiceError),
-                "The update couldn't be completed. Please try again or contact the Infra Team."),
+                "The update couldn't be completed. Please try again or open an issue on GitHub."),
         };
 
         foreach ((UpdateCheckResult result, string expected) in cases)
@@ -966,7 +979,7 @@ public sealed class MainViewModelTests
         service.CheckException = new InvalidOperationException("secret detail");
         var vm = await StartAsync(service, new FakeUi());
 
-        Assert.Equal("The update couldn't be completed. Please try again or contact the Infra Team.", vm.DatasetDetailText);
+        Assert.Equal("The update couldn't be completed. Please try again or open an issue on GitHub.", vm.DatasetDetailText);
         Assert.DoesNotContain("secret", vm.DatasetDetailText, StringComparison.Ordinal);
     }
 
@@ -1057,8 +1070,8 @@ public sealed class MainViewModelTests
             (UpdateFailure.ChecksumMismatch, "The download couldn't be verified, so it was discarded. Please try again."),
             (UpdateFailure.NotEnoughDiskSpace, "The dataset couldn't be downloaded because the disk is nearly full. Free some space, then try again."),
             (UpdateFailure.CorruptData, "The downloaded dataset couldn't be read, so it was discarded. Please try again."),
-            (UpdateFailure.StorageError, "The dataset couldn't be saved. Please try again or contact the Infra Team."),
-            (UpdateFailure.ServiceError, "The update couldn't be completed. Please try again or contact the Infra Team."),
+            (UpdateFailure.StorageError, "The dataset couldn't be saved. Please try again or open an issue on GitHub."),
+            (UpdateFailure.ServiceError, "The update couldn't be completed. Please try again or open an issue on GitHub."),
         };
 
         foreach ((UpdateFailure failure, string expected) in cases)
@@ -1233,7 +1246,7 @@ public sealed class MainViewModelTests
         service.SearchException = new InvalidOperationException("boom detail");
         await vm.SearchCommand.ExecuteAsync(null);
         Assert.Empty(vm.Results);
-        Assert.Equal("The search couldn't be completed. Please try again or contact the Infra Team.", vm.ResultsEmptyText);
+        Assert.Equal("The search couldn't be completed. Please try again or open an issue on GitHub.", vm.ResultsEmptyText);
         Assert.DoesNotContain("boom", vm.ResultsEmptyText, StringComparison.Ordinal);
     }
 
@@ -1961,7 +1974,7 @@ public sealed class MainViewModelTests
             (new ExportResult(ExportFailure.None, [], 0, 3), "Nothing was exported" + Dash + "every network is a large range that was left out"),
             (new ExportResult(ExportFailure.NothingToExport, [], 0, 0), "Nothing was exported" + Dash + "every network is a large range that was left out"),
             (new ExportResult(ExportFailure.FolderUnavailable, [], 0, 0), "The export folder couldn't be used. Choose another folder on the General tab of Settings."),
-            (new ExportResult(ExportFailure.WriteFailed, [], 0, 0), "The export couldn't be written. Please try again or contact the Infra Team."),
+            (new ExportResult(ExportFailure.WriteFailed, [], 0, 0), "The export couldn't be written. Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.ExceptionsUnreadable, [], 0, 0), "The exceptions list couldn't be read, so no feed was written. Open the Exceptions tab of Settings to fix it."),
             (new ExportResult(ExportFailure.None, ["a", "b"], 4, 0, 2, 0), "Exported 4 networks to 2 files" + Dash + "2 networks cut by exceptions"),
             (new ExportResult(ExportFailure.None, ["a", "b"], 4, 0, 0, 1), "Exported 4 networks to 2 files" + Dash + "1 network removed by exceptions"),
@@ -2196,7 +2209,7 @@ public sealed class MainViewModelTests
         await vm.ExportCommand.ExecuteAsync(null);
         Assert.Equal(Path.Combine("fortigate", "AS15169_ipv6.txt") + " couldn't be written. AS15169.txt was written "
             + "before the failure." + sentences + (unsaved ? " Unsaved changes on the Settings page weren't used." : "")
-            + " Please try again or contact the Infra Team.", vm.ResultsActionText);
+            + " Please try again or open an issue on GitHub.", vm.ResultsActionText);
     }
 
     // A null record, as every export wrote before the history, leaves both lines as they were
@@ -2243,41 +2256,41 @@ public sealed class MainViewModelTests
             // The combined feed first: only its folder tells it apart from the report
             (new ExportResult(ExportFailure.WriteFailed, [report], 0, 0, FailedFile: combined),
              Path.Combine("fortigate", "AS15169.txt") + " couldn't be written. AS15169.txt was written "
-             + "before the failure." + unsavedNote + " Please try again or contact the Infra Team."),
+             + "before the failure." + unsavedNote + " Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [report, ipv4], 0, 0, FailedFile: ipv6),
              Path.Combine("fortigate", "AS15169_ipv6.txt") + " couldn't be written. AS15169.txt and "
              + Path.Combine("fortigate", "AS15169_ipv4.txt") + " were written before the failure." + unsavedNote
-             + " Please try again or contact the Infra Team."),
+             + " Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, FailedFile: report),
-             "AS15169.txt couldn't be written. Please try again or contact the Infra Team."),
+             "AS15169.txt couldn't be written. Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, FailedFile: namedReport),
-             "AS15169.txt couldn't be written. Please try again or contact the Infra Team."),
+             "AS15169.txt couldn't be written. Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [namedReport], 0, 0, FailedFile: namedCombined),
              Path.Combine("fortigate", "AS15169.txt") + " couldn't be written. AS15169.txt was written "
-             + "before the failure." + unsavedNote + " Please try again or contact the Infra Team."),
+             + "before the failure." + unsavedNote + " Please try again or open an issue on GitHub."),
             // The old files left follow the files written before, a feed again with its folder, then the unsaved note
             (new ExportResult(ExportFailure.WriteFailed, [report, ipv4], 0, 0, OldFilesLeft: [ipv6], FailedFile: ipv6),
              Path.Combine("fortigate", "AS15169_ipv6.txt") + " couldn't be written. AS15169.txt and "
              + Path.Combine("fortigate", "AS15169_ipv4.txt") + " were written before the failure. The old "
              + Path.Combine("fortigate", "AS15169_ipv6.txt") + " was left as it was." + unsavedNote
-             + " Please try again or contact the Infra Team."),
+             + " Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [report], 0, 0, OldFilesLeft: [ipv4, ipv6], FailedFile: ipv6),
              Path.Combine("fortigate", "AS15169_ipv6.txt") + " couldn't be written. AS15169.txt was written before the "
              + "failure. The old " + Path.Combine("fortigate", "AS15169_ipv4.txt") + " and "
              + Path.Combine("fortigate", "AS15169_ipv6.txt") + " were left as they were." + unsavedNote
-             + " Please try again or contact the Infra Team."),
+             + " Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, OldFilesLeft: [report], FailedFile: report),
-             "AS15169.txt couldn't be written. The old AS15169.txt was left as it was. Please try again or contact the "
-             + "Infra Team."),
+             "AS15169.txt couldn't be written. The old AS15169.txt was left as it was. Please try again or open an "
+             + "issue on GitHub."),
             // A failed report names the old report and every old feed, a feed with its folder; three or more names
             // take commas and one "and"
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, OldFilesLeft: [report, combined], FailedFile: report),
              "AS15169.txt couldn't be written. The old AS15169.txt and " + Path.Combine("fortigate", "AS15169.txt")
-             + " were left as they were. Please try again or contact the Infra Team."),
+             + " were left as they were. Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, OldFilesLeft: [report, ipv4, ipv6], FailedFile: report),
              "AS15169.txt couldn't be written. The old AS15169.txt, " + Path.Combine("fortigate", "AS15169_ipv4.txt")
              + " and " + Path.Combine("fortigate", "AS15169_ipv6.txt")
-             + " were left as they were. Please try again or contact the Infra Team."),
+             + " were left as they were. Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0), AppText.ExportWriteFailed),
             // A ModSecurity copy is named with its own folder, never fortigate's
             (new ExportResult(ExportFailure.WriteFailed, [report, ipv4], 0, 0, OldFilesLeft: [modSecurityIpv4],
@@ -2285,16 +2298,16 @@ public sealed class MainViewModelTests
              Path.Combine("modsecurity", "AS15169_ipv4.txt") + " couldn't be written. AS15169.txt and "
              + Path.Combine("fortigate", "AS15169_ipv4.txt") + " were written before the failure. The old "
              + Path.Combine("modsecurity", "AS15169_ipv4.txt") + " was left as it was." + unsavedNote
-             + " Please try again or contact the Infra Team."),
+             + " Please try again or open an issue on GitHub."),
             // An export folder called modsecurity still names its report bare
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, FailedFile: modSecurityNamedReport),
-             "AS15169.txt couldn't be written. Please try again or contact the Infra Team."),
+             "AS15169.txt couldn't be written. Please try again or open an issue on GitHub."),
             (new ExportResult(ExportFailure.WriteFailed, [modSecurityNamedReport], 0, 0, FailedFile: modSecurityNamedCombined),
              Path.Combine("modsecurity", "AS15169.txt") + " couldn't be written. AS15169.txt was written "
-             + "before the failure." + unsavedNote + " Please try again or contact the Infra Team."),
+             + "before the failure." + unsavedNote + " Please try again or open an issue on GitHub."),
             // A failure line carries no counts and no no-type text
             (new ExportResult(ExportFailure.WriteFailed, [], 0, 0, FailedFile: report) with { NoFeedType = true, WholeRangesLeftOut = 1 },
-             "AS15169.txt couldn't be written. Please try again or contact the Infra Team."),
+             "AS15169.txt couldn't be written. Please try again or open an issue on GitHub."),
         };
 
         foreach ((ExportResult result, string expected) in cases)

@@ -1,6 +1,8 @@
 namespace PoorMansFeed.Core.BlobStorage;
 
-/// <summary>A container link that passed the upload judge: it may create and write, never read or list.</summary>
+/// <summary>
+/// A container link that passed the upload judge: it can create and write, may delete, and shows no read or list.
+/// </summary>
 public sealed class BlobUploadLink : BlobContainerLink
 {
     internal BlobUploadLink(Uri containerUri, string account, string container, string? permissions,

@@ -316,7 +316,7 @@ public static partial class AppText
     public const string BlobTesting = "Testing the container" + Ellipsis;
     public const string BlobBusy = "Wait until the current Blob Storage work ends, then try again.";
     public const string BlobGateBusy = "Wait until the current task ends, then try again.";
-    public const string BlobLinkSaveFailed = "The upload link couldn't be saved. Please try again or contact the Infra Team.";
+    public const string BlobLinkSaveFailed = "The upload link couldn't be saved." + TryAgainOnSettings;
     public const string BlobLinkSaveFailedUntested =
         "The upload link couldn't be saved, and nothing is uploaded until Test finds the container private. Press Test "
         + "or try again.";
@@ -326,7 +326,7 @@ public static partial class AppText
     public const string BlobSetLinkDetail = "Set an upload link to upload the feeds you write.";
     public const string BlobTestFailedTitle = "Test failed";
     public const string BlobLinkRemoveFailed =
-        "The upload link couldn't be removed. Please try again or contact the Infra Team.";
+        "The upload link couldn't be removed." + TryAgainOnSettings;
 
     // Settings page: the Set link prompt and the Remove link confirmation
     public const string BlobLinkSetTitle = "Enter upload link";
@@ -455,7 +455,7 @@ public static partial class AppText
     private const string BlobReadLinkSaved = "Read link saved";
     private const string BlobReadLinkCleared = "Read link cleared";
     public const string BlobReadLinkSaveFailed =
-        "The read link couldn't be saved. Please try again or contact the Infra Team.";
+        "The read link couldn't be saved." + TryAgainOnSettings;
     private const string BlobReadLinkSavedDetail = CopyLinksButton + " on " + SavedFeedsTitle + " gives it to your firewalls.";
     private const string BlobReadLinkClearedDetail = CopyLinksButton + " needs a read link to give to your firewalls.";
     public const string BlobReadLinkSavedLine = BlobReadLinkSaved + ". " + BlobReadLinkSavedDetail;

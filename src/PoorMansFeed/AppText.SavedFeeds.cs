@@ -56,7 +56,7 @@ public static partial class AppText
         "The change history can't be used, because the app data folder couldn't be created";
 
     // Read once at launch, so showing the page again gives the same answer for the session
-    public const string SavedFeedsReadFailed = "The saved feeds couldn't be read. Please contact the Infra Team.";
+    public const string SavedFeedsReadFailed = "The saved feeds couldn't be read. Please " + OpenAnIssue + ".";
 
     public const string SavedFeedsEmpty =
         "No feed is saved yet. A feed is saved each time it is written from its page.";
@@ -72,8 +72,9 @@ public static partial class AppText
     {
         if (nextDueUtc is not { } due)
             return null;
+        // It waits for other work, unwritten checks on a cloud page or a wake from sleep, so no cause is named
         if (isWaiting)
-            return "refresh waiting for other work";
+            return "refresh due, waiting to start";
 
         // A due time already past is waiting for the tick that starts the run; the day is the UTC date's
         DateTime named = UpToMinute(due.UtcDateTime);
@@ -318,13 +319,13 @@ public static partial class AppText
     };
 
     public const string HistoryReadFailed =
-        "The change history couldn't be read. Please try again or contact the Infra Team.";
+        "The change history couldn't be read." + TryAgain;
 
     // Refresh all
     public const string RefreshAllButton = "Refresh all";
 
     public const string RefreshAllTip =
-        "Update the dataset and the cloud and AbuseIPDB sources, then write every saved feed again";
+        "Update the dataset and the cloud and AbuseIPDB sources, then write the saved feeds that changed";
 
     public const string StopRefreshButton = "Stop refresh";
     public const string StopRefreshTip = "Stop Refresh all and keep the feeds it has already refreshed";
@@ -491,9 +492,10 @@ public static partial class AppText
         "Each feed you write from its page is saved: an ASN feed from IPInfo Lookup, a cloud feed from Google Cloud, "
         + "Azure or AWS Lookup, and the AbuseIPDB feed. Saved feeds, in the list on the left, lists them. Retire feed "
         + "rewrites a feed's files with no addresses in both folders, whatever is ticked, until the feed is written "
-        + "again from its page. Remove forgets a saved feed and leaves its files as they are. Change history, under it in "
-        + "the list, lists every address or network each write added or removed, what started it and why an entry was "
-        + "removed. Search it by address or network, narrow it by feed and period, or delete it with Clear history. "
+        + "again from its page. Remove forgets a saved feed and leaves its files on this computer as they are; for a "
+        + "retired feed it also deletes the empty files uploaded to Blob Storage, when the upload link can delete. "
+        + "Change history, under it in the list, lists every address or network each write added or removed, what "
+        + "started it and why an entry was removed. Search it by address or network, narrow it by feed and period, or delete it with Clear history. "
         + "Refresh all, on the Saved feeds page, brings every saved feed up to date: it updates the IPinfo dataset when "
         + "a new one is out, checks the cloud sources and the AbuseIPDB blacklist, then writes each feed whose entries "
         + "changed. With Refresh all while the app is open ticked " + OnPublishingTab + ", it also runs on its own at the interval "

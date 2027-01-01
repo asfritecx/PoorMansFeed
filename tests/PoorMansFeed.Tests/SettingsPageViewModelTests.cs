@@ -468,7 +468,7 @@ public sealed class SettingsPageViewModelTests
 
         vm.Settings.AbuseIpDbKeepDays = null;
         Assert.False(vm.SaveCommand.CanExecute(null));
-        Assert.Equal("Enter the number of days to keep an address on the Feeds tab.", vm.SettingsStatusText);
+        Assert.Equal("Enter the number of days of listings in the feed on the Feeds tab.", vm.SettingsStatusText);
         Assert.Equal(AppText.EnterKeepDays, vm.Settings.ValidationText);
 
         vm.Settings.AbuseIpDbKeepDays = 3;
@@ -526,6 +526,22 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(AppText.ChangesNotSaved, vm.SettingsStatusText);
         Assert.Equal(0, page.Service.SaveSettingsCalls);
         Assert.True(page.Gate.CanStart);
+    }
+
+    // Issues are public, and a screenshot of this page can show the read link, a list's location or the exceptions
+    [Fact]
+    public void AnErrorThatSendsTheUserToGitHubAsksForNoScreenshotOfThePage()
+    {
+        string[] lines =
+        [
+            AppText.SettingsSaveFailed, AppText.ExceptionsSaveFailed, AppText.SettingsAndExceptionsSaveFailed,
+            AppText.SettingsSavedExceptionsFailed, AppText.SettingsSavedFolderChangedExceptionsFailed,
+            AppText.ExceptionsSavedSettingsFailed(1), AppText.FolderPickerFailed, AppText.BlobLinkSaveFailed,
+            AppText.BlobLinkRemoveFailed, AppText.BlobReadLinkSaveFailed, AppText.GenericOnSettings,
+        ];
+
+        Assert.All(lines, line => Assert.Contains(
+            " Please try again or open an issue on GitHub, without a screenshot of this page.", line, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1716,7 +1732,7 @@ public sealed class SettingsPageViewModelTests
         var page = NewPage();
         page.Ui.FailBlobLinkPrompt = true;
         await page.Vm.SetBlobLinkCommand.ExecuteAsync(null);
-        AssertBar(page.Vm, "Upload link not saved", AppText.Generic, BlobResultTone.Error);
+        AssertBar(page.Vm, "Upload link not saved", AppText.GenericOnSettings, BlobResultTone.Error);
         Assert.Equal(0, page.Blob.SaveCalls);
 
         // A cancel drops the last result, so the bar shows the state that lasts
@@ -1813,7 +1829,7 @@ public sealed class SettingsPageViewModelTests
         await page.Vm.RemoveBlobLinkCommand.ExecuteAsync(null);
 
         Assert.Equal(0, page.Blob.RemoveCalls);
-        AssertBar(page.Vm, "Upload link not removed", AppText.Generic, BlobResultTone.Error);
+        AssertBar(page.Vm, "Upload link not removed", AppText.GenericOnSettings, BlobResultTone.Error);
     }
 
     [Fact]
@@ -1868,7 +1884,7 @@ public sealed class SettingsPageViewModelTests
         { "failed", "Test failed", "Blob Storage couldn't be reached.", BlobResultTone.Error },
         { "feeds left", "Container private", "Feeds are uploaded to it. The container's AbuseIPDB feeds couldn't all be "
             + "emptied, so they may still be read without a link.", BlobResultTone.Error },
-        { "threw", "Test failed", AppText.Generic, BlobResultTone.Error },
+        { "threw", "Test failed", AppText.GenericOnSettings, BlobResultTone.Error },
     };
 
     [Theory]
@@ -2022,11 +2038,11 @@ public sealed class SettingsPageViewModelTests
         page.Blob.CurrentStatus = new BlobContainerStatus(BlobAccessState.Private, BlobNow);
         page.Blob.ThrowOnTest = new InvalidOperationException("test");
         await page.Vm.TestBlobLinkCommand.ExecuteAsync(null);
-        AssertBar(page.Vm, AppText.BlobTestFailedTitle, AppText.Generic, BlobResultTone.Error);
+        AssertBar(page.Vm, AppText.BlobTestFailedTitle, AppText.GenericOnSettings, BlobResultTone.Error);
 
         page.Vm.PageShown();
 
-        AssertBar(page.Vm, AppText.BlobTestFailedTitle, AppText.Generic, BlobResultTone.Error);
+        AssertBar(page.Vm, AppText.BlobTestFailedTitle, AppText.GenericOnSettings, BlobResultTone.Error);
     }
 
     [Fact]
@@ -2329,7 +2345,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(1, page.Ui.ReadLinkPrompts);
         Assert.Equal(0, page.Service.SaveSettingsCalls);
         Assert.Equal(saved, page.Service.Settings.BlobReadLink);
-        AssertReadLinkLine(page.Vm, AppText.Generic, isError: true);
+        AssertReadLinkLine(page.Vm, AppText.GenericOnSettings, isError: true);
         AssertBar(page.Vm, "No upload link", "Set an upload link to upload the feeds you write.", BlobResultTone.Info);
         Assert.False(page.Vm.IsWorking);
         Assert.True(page.Gate.CanStart);
@@ -2350,7 +2366,6 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(saved, page.Service.Settings.BlobReadLink);
         Assert.Equal(saved, page.Vm.ReadLinkText);
         AssertReadLinkLine(page.Vm, AppText.BlobReadLinkSaveFailed, isError: true);
-        Assert.Equal("The read link couldn't be saved. Please try again or contact the Infra Team.", AppText.BlobReadLinkSaveFailed);
         AssertBar(page.Vm, "No upload link", "Set an upload link to upload the feeds you write.", BlobResultTone.Info);
         Assert.False(page.Vm.IsWorking);
         Assert.True(page.Gate.CanStart);

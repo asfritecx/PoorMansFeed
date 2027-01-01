@@ -118,7 +118,7 @@ public sealed class HelpDialogModSecurityTests
             AppText.IPv6Caption);
         Assert.Contains("When IPv6 is off " + AppText.OnGeneralTab + ", IPv6 networks are left out of the dataset, "
             + "searches and exports; turning it back on needs a dataset update.", AppText.HelpDatasetText());
-        Assert.Equal("Runs one interval after the app opens, this setting is saved or the last refresh ends",
+        Assert.Equal("Runs one interval after the app opens, this is turned on or the last refresh ends",
             AppText.RefreshAllTimerCaption);
         Assert.Contains("choose Always Allow", AppText.HelpSavedFeedsText);
         Assert.Equal("A read-only container link the firewalls fetch the feeds with, never the upload link",

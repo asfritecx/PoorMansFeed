@@ -152,7 +152,7 @@ internal static class CloudFeedWriter
         if (wholeRangesLine is not null)
             sb.Append("# ").Append(wholeRangesLine).Append(nl);
         sb.Append("# Confirmed against: IPinfo Lite dataset of ").Append(datasetDate).Append(nl);
-        sb.Append("# ").Append(ExportWriter.IpinfoAttribution).Append(nl);
+        ExportWriter.AppendIpinfoNotice(sb, "# ", nl);
         foreach (string entry in entries)
             sb.Append(entry).Append(nl);
 

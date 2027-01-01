@@ -1,10 +1,11 @@
+using System.Reflection;
 using PoorMansFeed.Core;
 
 namespace PoorMansFeed.Tests;
 
 /// <summary>
-/// The only pages the browser is handed: a fixed https host, and a path made from an ASN's digits or an address
-/// <see cref="PublicAddress"/> judged public.
+/// The only pages the browser is handed: a fixed https address, with at most an ASN's digits or an address
+/// <see cref="PublicAddress"/> judged public added.
 /// </summary>
 public sealed class WebPageTests
 {
@@ -43,7 +44,13 @@ public sealed class WebPageTests
     }
 
     [Fact]
-    public void Every_page_is_https_on_one_of_the_two_hosts()
+    public void The_issues_page_is_the_applications_on_GitHub()
+    {
+        Assert.Equal("https://github.com/asfritecx/PoorMansFeed/issues", WebPage.GitHubIssues.Uri.AbsoluteUri);
+    }
+
+    [Fact]
+    public void Every_page_is_https_on_one_of_the_three_hosts()
     {
         WebPage[] pages =
         [
@@ -52,6 +59,7 @@ public sealed class WebPageTests
             WebPage.IpInfoAddress(GoogleDnsV6),
             WebPage.AbuseIpDbCheck(GoogleDnsV4),
             WebPage.AbuseIpDbCheck(GoogleDnsV6),
+            WebPage.GitHubIssues,
         ];
 
         Assert.All(pages, page =>
@@ -63,8 +71,24 @@ public sealed class WebPageTests
             Assert.Equal("", page.Uri.Query);
             Assert.Equal("", page.Uri.Fragment);
         });
-        Assert.Equal(["ipinfo.io", "ipinfo.io", "ipinfo.io", "www.abuseipdb.com", "www.abuseipdb.com"],
+        Assert.Equal(["ipinfo.io", "ipinfo.io", "ipinfo.io", "www.abuseipdb.com", "www.abuseipdb.com", "github.com"],
             pages.Select(page => page.Uri.Host));
+    }
+
+    // Typed or read text could carry a secret or lead anywhere, so nothing outside the class can build a page from it
+    [Fact]
+    public void A_page_takes_nothing_but_a_number_or_a_public_address()
+    {
+        const BindingFlags declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+            | BindingFlags.DeclaredOnly;
+        IEnumerable<MethodBase> reachable = typeof(WebPage).GetMethods(declared).Cast<MethodBase>()
+            .Concat(typeof(WebPage).GetConstructors(declared))
+            .Where(member => !member.IsPrivate);
+
+        Type[] taken = reachable.SelectMany(member => member.GetParameters()).Select(parameter => parameter.ParameterType)
+            .Distinct().OrderBy(type => type.Name, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal([typeof(PublicAddress), typeof(uint)], taken);
     }
 
     [Fact]

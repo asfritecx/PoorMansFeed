@@ -11,7 +11,7 @@
   <StackPanel Margin="24" Spacing="16">
     <TextBlock Text="{x:Static local:AppInfo.Name}" Classes="subtitle" />
     <TextBlock x:Name="VersionText" Text="{x:Static local:AppInfo.VersionText}" TextWrapping="Wrap" />
-    <TextBlock Text="{x:Static local:AppInfo.InternalUseNotice}" Classes="caption quaternary" TextWrapping="Wrap" />
+    <TextBlock Text="{x:Static local:AppInfo.UsageNotice}" Classes="caption quaternary" TextWrapping="Wrap" />
     <Button Content="Close" HorizontalAlignment="Right" MinWidth="88"
             IsDefault="True" IsCancel="True" Click="CloseClicked" />
   </StackPanel>

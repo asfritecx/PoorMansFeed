@@ -1,0 +1,33 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:GraphiteUi"
+        xmlns:vm="using:PoorMansFeed"
+        x:Class="PoorMansFeed.AboutAppDialog"
+        Title="{x:Static ui:AppInfo.AboutTitle}"
+        Width="440"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="24" Spacing="16">
+    <TextBlock x:Name="TitleText" Text="{x:Static ui:AppInfo.Name}" Classes="subtitle" />
+    <TextBlock x:Name="VersionText" Text="{x:Static ui:AppInfo.VersionText}" TextWrapping="Wrap" />
+    <TextBlock x:Name="LicenceText" Text="{x:Static ui:AppInfo.UsageNotice}" Classes="caption quaternary" TextWrapping="Wrap" />
+
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="ReportText" Text="{x:Static vm:AppText.AboutReportText}" TextWrapping="Wrap" />
+      <!-- Selectable, so the address can be copied where no browser opens -->
+      <SelectableTextBlock x:Name="IssuesAddress" Text="{x:Static vm:AppText.AboutIssuesAddress}" Classes="mono" TextWrapping="Wrap" />
+      <TextBlock x:Name="CautionText" Text="{x:Static vm:AppText.AboutIssuesCaution}" Classes="caption" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <!-- Only a page that won't open gives the line its text. It sits beside the buttons, so the dialog never moves -->
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="StatusText" Classes="caption placeholder" VerticalAlignment="Center" TextWrapping="Wrap"
+                 AutomationProperties.LiveSetting="Polite" />
+      <Button x:Name="OpenButton" Grid.Column="1" Content="{x:Static vm:AppText.OpenInBrowser}" MinWidth="88" Click="OpenClicked" />
+      <Button x:Name="CloseButton" Grid.Column="2" Content="{x:Static vm:AppText.Close}" MinWidth="88"
+              IsDefault="True" IsCancel="True" Click="CloseClicked" />
+    </Grid>
+  </StackPanel>
+</Window>

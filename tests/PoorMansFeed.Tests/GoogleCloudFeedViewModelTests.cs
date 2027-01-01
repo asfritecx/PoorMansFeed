@@ -491,16 +491,16 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
         {
             (new CloudFeedWriteResult(CloudFeedWriteFailure.WriteFailed, [ipv4], 0, 0, 0, FailedFile: ipv6), false,
              $"{name6} couldn't be written. {name4} was written before the failure. "
-             + "Please try again or contact the Infra Team."),
+             + "Please try again or open an issue on GitHub."),
             (new CloudFeedWriteResult(CloudFeedWriteFailure.WriteFailed, [], 0, 0, 0, OldFilesLeft: [ipv4], FailedFile: ipv6),
              true,
              $"{name6} couldn't be written. The old {name4} was left as it was. "
-             + "Please try again or contact the Infra Team."),
+             + "Please try again or open an issue on GitHub."),
             (new CloudFeedWriteResult(CloudFeedWriteFailure.WriteFailed, [ipv4], 0, 0, 0, FailedFile: ipv6), true,
              $"{name6} couldn't be written. {name4} was written before the failure. "
-             + "Unsaved changes on the Settings page weren't used. Please try again or contact the Infra Team."),
+             + "Unsaved changes on the Settings page weren't used. Please try again or open an issue on GitHub."),
             (new CloudFeedWriteResult(CloudFeedWriteFailure.WriteFailed, [], 0, 0, 0), true,
-             "The feed couldn't be written. Please try again or contact the Infra Team."),
+             "The feed couldn't be written. Please try again or open an issue on GitHub."),
         };
 
         foreach ((CloudFeedWriteResult result, bool unsavedEdits, string expected) in cases)
@@ -513,7 +513,7 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
 
         Assert.Equal(AppText.CloudWriteFailed, AppText.CloudWriteFailedLine(null, [], null, unsaved: true));
         Assert.Equal($"The feed couldn't be written. The old {name4} and {name6} were "
-            + "left as they were. Please try again or contact the Infra Team.",
+            + "left as they were. Please try again or open an issue on GitHub.",
             AppText.CloudWriteFailedLine(null, [], [ipv4, ipv6], unsaved: false));
     }
 
@@ -933,7 +933,7 @@ public sealed class GoogleCloudFeedViewModelTests : IDisposable
         var fine = new FeedRecordResult(FeedSaveOutcome.Saved, HistoryOutcome.Recorded);
         string written = AppText.CloudFeedWritten(1, 1);
         string failed = $"{name6} couldn't be written. {name4} was written before the failure.";
-        const string again = " Please try again or contact the Infra Team.";
+        const string again = " Please try again or open an issue on GitHub.";
         const string unsavedSentence = " Unsaved changes on the Settings page weren't used.";
 
         var cases = new (FeedRecordResult? Record, bool Failed, bool Unsaved, string Expected)[]

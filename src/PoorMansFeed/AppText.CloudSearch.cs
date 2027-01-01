@@ -53,7 +53,7 @@ public static partial class AppText
         _ => CloudProviderAws,
     };
 
-    /// <summary>One provider's source line; SavedUtc is when its saved bytes were first downloaded.</summary>
+    /// <summary>One provider's source line; SavedUtc is the download time in the saved file's record.</summary>
     public static string CloudSearchSource(SavedRangesStatus status)
     {
         string name = CloudProviderName(status.Provider);

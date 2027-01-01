@@ -181,6 +181,18 @@ public sealed class FeedSkipTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Writers))]
+    public async Task A_feed_written_before_the_licence_line_is_written_again(string writer)
+    {
+        Feed feed = await WriteAsync(writer);
+        string now = SavedFeedWriteProof.FingerprintOf(feed.Options);
+        SavedFeedWriteProof earlier = feed.Proof with { SettingsFingerprint = now.Replace("render=2;", "render=1;", StringComparison.Ordinal) };
+
+        Assert.NotEqual(now, earlier.SettingsFingerprint);
+        Assert.False(FeedSkip.IsUnchanged(_temp.Path, feed.Plan(), now, earlier));
+    }
+
+    [Theory]
+    [MemberData(nameof(Writers))]
     public async Task A_deleted_file_is_not_unchanged(string writer)
     {
         Feed feed = await WriteAsync(writer);

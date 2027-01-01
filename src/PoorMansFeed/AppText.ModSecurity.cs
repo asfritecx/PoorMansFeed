@@ -28,6 +28,9 @@ public static partial class AppText
 
     public const string ModSecurityRulesEnterLocation =
         "Enter where your server reads the lists, a folder starting with / or an https:// link.";
+    // Shown under the location box, which can hold a link with its signature, so this also asks for no screenshot
+    public const string ModSecurityRulesNotMade =
+        NotCompleted + " Please try again or " + OpenAnIssue + ", without a screenshot of this window.";
     public const string ModSecurityRulesPreviewName = "The rules to copy";
     public const string ModSecurityRulesNotesName = "Notes on the rules";
     public const string ModSecurityRulesCopy = "Copy";

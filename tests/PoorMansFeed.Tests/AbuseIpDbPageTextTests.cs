@@ -192,7 +192,7 @@ public sealed class AbuseIpDbPageTextTests
             AppText.AbuseListStateLine(AbuseListState.Newer));
         Assert.Equal("The AbuseIPDB list couldn't be read. Clear the list to start again.",
             AppText.AbuseListStateLine(AbuseListState.Unreadable));
-        Assert.Equal("The AbuseIPDB list couldn't be read now. Please try again or contact the Infra Team.",
+        Assert.Equal("The AbuseIPDB list couldn't be read now. Please try again or open an issue on GitHub.",
             AppText.AbuseListStateLine(AbuseListState.StorageError));
         Assert.Equal("", AppText.AbuseListStateLine(AbuseListState.Usable));
         Assert.Equal("", AppText.AbuseListStateLine(AbuseListState.Missing));
@@ -332,7 +332,7 @@ public sealed class AbuseIpDbPageTextTests
             AppText.AbuseDownloadFailure(AbuseIpDbFailure.ListNewer, null));
         Assert.Equal(AppText.AbuseListStateLine(AbuseListState.Unreadable),
             AppText.AbuseDownloadFailure(AbuseIpDbFailure.ListUnreadable, null));
-        Assert.Equal("The AbuseIPDB list couldn't be read or saved. Please try again or contact the Infra Team.",
+        Assert.Equal("The AbuseIPDB list couldn't be read or saved. Please try again or open an issue on GitHub.",
             AppText.AbuseDownloadFailure(AbuseIpDbFailure.StorageError, null));
     }
 
@@ -401,14 +401,14 @@ public sealed class AbuseIpDbPageTextTests
     [Fact]
     public void AFailedWriteNamesTheFilesWrittenBeforeIt()
     {
-        Assert.Equal("The feed couldn't be written. Please try again or contact the Infra Team.",
+        Assert.Equal("The feed couldn't be written. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed), 30, ipv6Enabled: true));
         Assert.Equal($"The feed couldn't be written. {V4} was written before the failure. "
-            + "Please try again or contact the Infra Team.",
+            + "Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed, 0,
                 "/e/fortigate/AbuseIPDB_rolling_ipv4.txt"), 30, ipv6Enabled: true));
         Assert.Equal($"The feed couldn't be written. {V4} and {V6} were written "
-            + "before the failure. Please try again or contact the Infra Team.",
+            + "before the failure. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed, 0,
                 "/e/fortigate/AbuseIPDB_rolling_ipv4.txt", "/e/fortigate/AbuseIPDB_rolling_ipv6.txt"), 30, ipv6Enabled: true));
     }
@@ -420,13 +420,13 @@ public sealed class AbuseIpDbPageTextTests
         const string ipv6 = "/e/fortigate/AbuseIPDB_rolling_ipv6.txt";
 
         Assert.Equal($"The feed couldn't be written. {V4} was emptied before the failure. "
-            + "Please try again or contact the Infra Team.",
+            + "Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4], [ipv4]), 30, ipv6Enabled: true));
         Assert.Equal($"The feed couldn't be written. {V4} was written before the failure. "
-            + $"{V6} was emptied before the failure. Please try again or contact the Infra Team.",
+            + $"{V6} was emptied before the failure. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4, ipv6], [ipv6]), 30, ipv6Enabled: true));
         Assert.Equal($"The feed couldn't be written. {V4} and {V6} were written "
-            + "before the failure. Please try again or contact the Infra Team.",
+            + "before the failure. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4, ipv6], []), 30, ipv6Enabled: true));
     }
 
@@ -442,17 +442,17 @@ public sealed class AbuseIpDbPageTextTests
         string ipv6 = Path.Combine(folder, "AbuseIPDB_rolling_ipv6.txt");
 
         Assert.Equal($"{V6} couldn't be written. {V4} was written before the "
-            + "failure. Please try again or contact the Infra Team.",
+            + "failure. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4], []) with { FailedFile = ipv6 }, 30, ipv6Enabled: true));
         Assert.Equal($"{V6} couldn't be written. {V4} was emptied before the "
-            + "failure. Unsaved changes on the Settings page weren't used. Please try again or contact the Infra Team.",
+            + "failure. Unsaved changes on the Settings page weren't used. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4], [ipv4]) with { FailedFile = ipv6 }, 30, ipv6Enabled: true,
                 unsaved: true));
-        Assert.Equal($"{V4} couldn't be written. Please try again or contact the Infra Team.",
+        Assert.Equal($"{V4} couldn't be written. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([], []) with { FailedFile = ipv4 }, 30, ipv6Enabled: true,
                 unsaved: true));
         Assert.Equal($"The feed couldn't be written. {V4} was written before the failure. "
-            + "Unsaved changes on the Settings page weren't used. Please try again or contact the Infra Team.",
+            + "Unsaved changes on the Settings page weren't used. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4], []), 30, ipv6Enabled: true, unsaved: true));
         Assert.Equal("Nothing was written" + AppText.Dash + "download the blacklist first",
             AppText.AbuseFeedWriteFailureLine(Failed(AbuseFeedWriteFailure.NoDownload), 30, ipv6Enabled: true, unsaved: true));
@@ -466,10 +466,10 @@ public sealed class AbuseIpDbPageTextTests
         string ipv6 = Path.Combine(folder, "AbuseIPDB_rolling_ipv6.txt");
         AbuseFeedWriteResult failed = Failed(AbuseFeedWriteFailure.WriteFailed) with { FailedFile = ipv4 };
 
-        Assert.Equal($"{V4} couldn't be emptied. Please try again or contact the Infra Team.",
+        Assert.Equal($"{V4} couldn't be emptied. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(failed, folder));
         Assert.Equal($"{V6} couldn't be emptied. {V4} was emptied before the "
-            + "failure. Please try again or contact the Infra Team.",
+            + "failure. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(FailedWrite([ipv4], [ipv4]) with { FailedFile = ipv6 }, folder));
     }
 
@@ -481,35 +481,35 @@ public sealed class AbuseIpDbPageTextTests
         string ipv6 = Path.Combine(folder, "AbuseIPDB_rolling_ipv6.txt");
 
         Assert.Equal($"{V4} couldn't be written. The old {V4} and "
-            + $"{V6} were left as they were. Please try again or contact the Infra Team.",
+            + $"{V6} were left as they were. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([], []) with { FailedFile = ipv4, OldFilesLeft = [ipv4, ipv6] }, 30,
                 ipv6Enabled: true, unsaved: true));
         // After the files done before it, and before the unsaved note
         Assert.Equal($"{V6} couldn't be written. {V4} was written before the "
             + $"failure. The old {V6} was left as it was. Unsaved changes on the Settings page weren't "
-            + "used. Please try again or contact the Infra Team.",
+            + "used. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(FailedWrite([ipv4], []) with { FailedFile = ipv6, OldFilesLeft = [ipv6] }, 30,
                 ipv6Enabled: true, unsaved: true));
         Assert.Equal($"{V4} couldn't be emptied. The old {V6} was left as it "
-            + "was. Please try again or contact the Infra Team.",
+            + "was. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed) with { FailedFile = ipv4, OldFilesLeft = [ipv6] },
                 folder));
         Assert.Equal($"{V6} couldn't be emptied. {V4} was emptied before the "
-            + $"failure. The old {V6} was left as it was. Please try again or contact the Infra Team.",
+            + $"failure. The old {V6} was left as it was. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(FailedWrite([ipv4], [ipv4]) with { FailedFile = ipv6, OldFilesLeft = [ipv6] }, folder));
     }
 
     [Fact]
     public void AFailedEmptyNamesTheFilesEmptiedBeforeIt()
     {
-        Assert.Equal("The feed couldn't be retired. Please try again or contact the Infra Team.",
+        Assert.Equal("The feed couldn't be retired. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed), "/e"));
         Assert.Equal($"The feed couldn't be retired. {V4} was emptied before the failure. "
-            + "Please try again or contact the Infra Team.",
+            + "Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed, 0,
                 "/e/fortigate/AbuseIPDB_rolling_ipv4.txt"), "/e"));
         Assert.Equal($"The feed couldn't be retired. {V4} and {V6} were emptied "
-            + "before the failure. Please try again or contact the Infra Team.",
+            + "before the failure. Please try again or open an issue on GitHub.",
             AppText.AbuseFeedRetireFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed, 0,
                 "/e/fortigate/AbuseIPDB_rolling_ipv4.txt", "/e/fortigate/AbuseIPDB_rolling_ipv6.txt"), "/e"));
     }
@@ -583,9 +583,9 @@ public sealed class AbuseIpDbPageTextTests
 
         Assert.Equal($"{V6} couldn't be emptied. {V4} was emptied before the failure. The old {V6} was left as it was. "
             + "The saved feed couldn't be updated. This change wasn't recorded in the history. Please try again or "
-            + "contact the Infra Team.", AppText.AbuseFeedRetireFailureLine(failed, folder));
+            + "open an issue on GitHub.", AppText.AbuseFeedRetireFailureLine(failed, folder));
         Assert.Equal("The feed couldn't be retired. This change wasn't recorded in the history. Please try again or "
-            + "contact the Infra Team.", AppText.AbuseFeedRetireFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed) with
+            + "open an issue on GitHub.", AppText.AbuseFeedRetireFailureLine(Failed(AbuseFeedWriteFailure.WriteFailed) with
             {
                 Record = new FeedRecordResult(FeedSaveOutcome.Saved, HistoryOutcome.Failed),
             }, "/e"));
@@ -792,7 +792,7 @@ public sealed class AbuseIpDbPageTextTests
         Assert.Equal("The new addresses aren't known for the last download.",
             AppText.AbuseNewAddressesFailureLine(AbuseNewAddressesFailure.NotKnown));
         Assert.Equal(AppText.Generic, AppText.AbuseNewAddressesFailureLine(AbuseNewAddressesFailure.None));
-        Assert.Equal("The new addresses couldn't be shown. Please try again or contact the Infra Team.",
+        Assert.Equal("The new addresses couldn't be shown. Please try again or open an issue on GitHub.",
             AppText.AbuseNewAddressesNotShown);
         Assert.Equal("The new addresses weren't shown \u2014 press New addresses again when the current task ends",
             AppText.AbuseNewAddressesBusy);
@@ -835,7 +835,7 @@ public sealed class AbuseIpDbPageTextTests
 
         Assert.Equal($"The feed couldn't be written. {V4} was written before the failure." + sentence
             + (unsaved ? " Unsaved changes on the Settings page weren't used." : "")
-            + " Please try again or contact the Infra Team.",
+            + " Please try again or open an issue on GitHub.",
             AppText.AbuseFeedWriteFailureLine(failed, 30, ipv6Enabled: true, unsaved));
     }
 

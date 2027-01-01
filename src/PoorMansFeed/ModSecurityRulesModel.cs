@@ -174,7 +174,7 @@ public sealed class ModSecurityRulesModel : ObservableObject
             // Build judges the files and ids first, but a refusal is the one the user can fix, so it shows first
             _ when note.IsRefused => note.Text,
             ModSecurityRuleFailure.NoFiles or ModSecurityRuleFailure.FileNameInvalid
-                or ModSecurityRuleFailure.RuleIdOutOfRange or ModSecurityRuleFailure.RuleIdRepeated => AppText.Generic,
+                or ModSecurityRuleFailure.RuleIdOutOfRange or ModSecurityRuleFailure.RuleIdRepeated => AppText.ModSecurityRulesNotMade,
             _ => AppText.ModSecurityLocationProblem(set.Failure) ?? AppText.ModSecurityLocationInvalid,
         };
         HasRules = set.Failure == ModSecurityRuleFailure.None;

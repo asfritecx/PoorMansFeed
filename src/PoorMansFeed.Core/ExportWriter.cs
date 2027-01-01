@@ -44,7 +44,12 @@ public static class ExportWriter
     public const string FortigateFolderName = "fortigate";
     public const string ModSecurityFolderName = "modsecurity";
 
-    internal const string IpinfoAttribution = "IP address data powered by IPinfo (https://ipinfo.io)";
+    // The licence asks for the credit, its own address and a word on changes in every copy that is shared
+    private const string IpinfoAttribution = "IP address data powered by IPinfo (https://ipinfo.io), " +
+                                             "licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)";
+    private const string IpinfoTerms = "Subject to IPinfo's terms of service: https://ipinfo.io/terms-of-service";
+    // Not in a cloud feed: its entries are the provider's own ranges, which IPinfo's data only confirms
+    private const string IpinfoSelection = "Selected and reformatted from IPinfo Lite by PoorMansFeed";
     private const string Timestamp = "yyyy-MM-dd HH:mm:ss";
 
     /// <summary>
@@ -97,7 +102,8 @@ public static class ExportWriter
         sb.Append("  ").Append(rows.Count.ToString(CultureInfo.InvariantCulture)).Append(" row(s)").Append(nl);
 
         sb.Append(nl);
-        sb.Append(IpinfoAttribution).Append(nl);
+        AppendIpinfoNotice(sb, "", nl);
+        sb.Append(IpinfoSelection).Append(nl);
 
         try
         {
@@ -328,11 +334,17 @@ public static class ExportWriter
             sb.Append("# ").Append(exceptionsLine).Append(nl);
         if (wholeRangesLine is not null)
             sb.Append("# ").Append(wholeRangesLine).Append(nl);
-        sb.Append("# ").Append(IpinfoAttribution).Append(nl);
+        AppendIpinfoNotice(sb, "# ", nl);
+        sb.Append("# ").Append(IpinfoSelection).Append(nl);
         foreach (string line in lines)
             sb.Append(line).Append(nl);
         return sb.ToString();
     }
+
+    /// <summary>The credit, the licence and the terms, in every exported file that uses IPinfo's data.</summary>
+    internal static void AppendIpinfoNotice(StringBuilder sb, string prefix, string lineEnd) =>
+        sb.Append(prefix).Append(IpinfoAttribution).Append(lineEnd)
+          .Append(prefix).Append(IpinfoTerms).Append(lineEnd);
 
     private static void WriteFeed(string path, string text)
     {

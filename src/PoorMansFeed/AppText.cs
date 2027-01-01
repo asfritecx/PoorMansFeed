@@ -23,6 +23,15 @@ public static partial class AppText
     // Shown in a column or part that has no value
     public const string Missing = "\u2014";
 
+    // Where a user gets help: the application is public, so no message names a team
+    private const string OpenAnIssue = "open an issue on GitHub";
+
+    // Ends an error that trying again may clear; the space joins it to the sentence before
+    private const string TryAgain = " Please try again or " + OpenAnIssue + ".";
+
+    // Ends one on the Settings page: issues are public, and a screenshot of the page can show a link with its signature
+    private const string TryAgainOnSettings = " Please try again or " + OpenAnIssue + ", without a screenshot of this page.";
+
     public const string Attribution = "IP address data powered by IPinfo (ipinfo.io)" + Joiner + "CC BY-SA 4.0";
 
     public const string Cancel = "Cancel";
@@ -103,17 +112,19 @@ public static partial class AppText
     public const string ChecksumMismatch = "The download couldn't be verified, so it was discarded. Please try again.";
     public const string DiskFull = "The dataset couldn't be downloaded because the disk is nearly full. Free some space, then try again.";
     public const string CorruptData = "The downloaded dataset couldn't be read, so it was discarded. Please try again.";
-    public const string StorageError = "The dataset couldn't be saved. Please try again or contact the Infra Team.";
+    public const string StorageError = "The dataset couldn't be saved." + TryAgain;
     public const string UpdateKeptForUser = "The dataset wasn't downloaded, to keep the last IPinfo downloads of the day for Update dataset.";
-    public const string ServiceError = "The update couldn't be completed. Please try again or contact the Infra Team.";
-    public const string Generic = "The operation couldn't be completed. Please try again or contact the Infra Team.";
+    public const string ServiceError = "The update couldn't be completed." + TryAgain;
+    private const string NotCompleted = "The operation couldn't be completed.";
+    public const string Generic = NotCompleted + TryAgain;
+    public const string GenericOnSettings = NotCompleted + TryAgainOnSettings;
 
     // Start-up. The product name is a constant, so these are constants too.
     public const string PrivilegedTitle = "Administrator privileges";
     public const string PrivilegedBody = AppInfo.Name + " can't be run as an administrator. Please relaunch the application from a standard account.";
     public const string AlreadyOpenTitle = "Already open";
     public const string AlreadyOpenBody = AppInfo.Name + " is already open on this computer. Please use the window that is already open.";
-    public const string StorageUnavailable = AppInfo.Name + " couldn't start. Its data folder couldn't be created. Please contact the Infra Team for assistance.";
+    public const string StorageUnavailable = AppInfo.Name + " couldn't start. Its data folder couldn't be created. Please " + OpenAnIssue + ".";
     public const string DatabaseNewer = AppInfo.Name + " couldn't start. The dataset on this computer was created by a newer version. Please install the latest version.";
 
     // The start-up stop: a title (a fragment) and a body for every failure that keeps the app from starting
@@ -138,12 +149,12 @@ public static partial class AppText
     public const string ConfigLocked = AppInfo.Name + " couldn't start. Its settings file, " + AppPaths.ConfigFileName +
         ", is in use by another program. Close that program, then relaunch the application.";
     public const string ConfigStorageError = AppInfo.Name + " couldn't start. Its settings file, " + AppPaths.ConfigFileName +
-        ", couldn't be opened or written. Check that the app data folder isn't read-only, then relaunch the application. If it still can't start, please contact the Infra Team for assistance.";
+        ", couldn't be opened or written. Check that the app data folder isn't read-only, then relaunch the application. If it still can't start, please " + OpenAnIssue + ".";
     public const string ConfigKeyUnavailable = AppInfo.Name + " couldn't start. The key to its settings file couldn't be read from this computer's key store, so nothing was changed. If you were asked for access, allow it, then relaunch the application.";
     public const string ConfigKeyStoreMissing = AppInfo.Name + " couldn't start. This system has no key store for the key to its settings file, so nothing was saved. " +
         AppInfo.Name + " runs on Windows and macOS.";
     public const string ConfigMissing = AppInfo.Name + " couldn't start. Its settings file, " + AppPaths.ConfigFileName +
-        ", is missing or empty, though " + AppInfo.Name + " has run on this computer before. If you have a copy, put it back in the app data folder, then choose Start fresh to open it. Otherwise Start fresh makes a new one with the default settings and no exceptions. Any " +
+        ", is missing or empty, though " + AppInfo.Name + " has run on this computer before. If you have a copy, put it back in the app data folder, then choose Start fresh to open it. Otherwise Start fresh makes a new one with the default settings, no exceptions and no saved feeds. Any " +
         "settings.json" + AppPaths.MigratedSuffix + " and " + "exceptions.json" + AppPaths.MigratedSuffix + " files there are kept.";
     public const string ExceptionsImportUnreadable = AppInfo.Name + " couldn't start. The exceptions file from an earlier version, exceptions.json, couldn't be read, so it wasn't moved into the new settings file. Choose Start without exceptions to go on with an empty list; the file is then kept as " +
         AppPaths.UnreadableExceptionsFileName + ", so the networks it held can be copied back by hand. Or fix exceptions.json, then close " +
@@ -183,21 +194,24 @@ public static partial class AppText
         _ => StorageUnavailable,
     };
 
+    // What a new config.db starts without, and what lies outside it
+    private const string StartFreshOutcome = "the settings go back to their defaults, the exceptions must be entered again, the saved feeds and the ModSecurity rule ids are forgotten, and the download counts start again. If you upload to Blob Storage, uploads wait until you press " + TestBlobLink + " again. The feed files, the dataset, the AbuseIPDB list, the change history, your API keys and the Blob Storage upload link are kept.";
+
     // The stop's two ways on, each asked first
     public const string StartFreshTitle = "Start fresh?";
     public const string StartFreshButton = "Start fresh";
     public const string StartFreshBody = "The settings file is kept as " + AppPaths.UnreadableConfigFileName +
-        " in the app data folder, in place of any older copy, but this version can't read it. A new file is made: the settings go back to their defaults, the exceptions must be entered again, and the AbuseIPDB download count starts again. The dataset, the AbuseIPDB list and your API keys are kept. This cannot be undone.";
+        " in the app data folder, in place of any older copy, but this version can't read it. A new file is made: " + StartFreshOutcome + " This cannot be undone.";
     public const string StartFreshMissingBody = "If " + AppPaths.ConfigFileName +
-        " is back in the app data folder, it is opened as it is. Otherwise a new settings file is made: the settings go back to their defaults, the exceptions must be entered again, and the AbuseIPDB download count starts again. The dataset, the AbuseIPDB list and your API keys are kept.";
+        " is back in the app data folder, it is opened as it is. Otherwise a new settings file is made: " + StartFreshOutcome;
     public const string StartWithoutOldExceptionsTitle = "Start without the old exceptions?";
     public const string StartWithoutOldExceptionsButton = "Start without exceptions";
     public const string StartWithoutOldExceptionsBody = "exceptions.json is kept as " + AppPaths.UnreadableExceptionsFileName +
         " in the app data folder, in place of any older copy. " + AppInfo.Name + " starts with no exceptions, so no network is cut out of the feeds until you enter them again " + OnExceptionsTab + ". Your other settings are moved as usual.";
     public const string StartingFresh = "Starting fresh" + Ellipsis;
     public const string StartingWithoutOldExceptions = "Starting without the old exceptions" + Ellipsis;
-    public const string StartFreshFailed = "The settings file couldn't be replaced. Please try again or contact the Infra Team.";
-    public const string StartWithoutOldExceptionsFailed = "exceptions.json couldn't be moved. Please try again or contact the Infra Team.";
+    public const string StartFreshFailed = "The settings file couldn't be replaced." + TryAgain;
+    public const string StartWithoutOldExceptionsFailed = "exceptions.json couldn't be moved." + TryAgain;
 
     // Results
     public const string SummaryInitial = "Search results will appear below here.";
@@ -206,7 +220,7 @@ public static partial class AppText
     public const string ResultsNoDataset = "Download the dataset to start searching.";
     public const string ResultsInvalid = "Enter an ASN such as AS15169, or an IPv4 or IPv6 address.";
     public const string ResultsIPv6Disabled = "IPv6 is turned off " + OnGeneralTab + ".";
-    public const string SearchFailed = "The search couldn't be completed. Please try again or contact the Infra Team.";
+    public const string SearchFailed = "The search couldn't be completed." + TryAgain;
     public const string SearchCantStart = "The search couldn't be started now. Please try again.";
     public const string ExportTooltip = "Export every result to the export folder";
     public const string OpenFolder = "Open folder";
@@ -223,7 +237,7 @@ public static partial class AppText
     public const string NothingExported = "Nothing was exported" + Dash + AllNetworksLeftOut;
     public const string AllNetworksLeftOut = "every network is a large range that was left out";
     public const string ExportFolderUnavailable = "The export folder couldn't be used. Choose another folder " + OnGeneralTab + ".";
-    public const string ExportWriteFailed = "The export couldn't be written. Please try again or contact the Infra Team.";
+    public const string ExportWriteFailed = "The export couldn't be written." + TryAgain;
 
     /// <summary>
     /// The report is named bare and every feed file with its type's folder. The report is always tried first, so the
@@ -268,13 +282,13 @@ public static partial class AppText
     public const string AbuseKeyCancelled = "Nothing was checked" + Dash + "AbuseIPDB needs an API key";
     public const string AbuseKeyReplaceCancelled = "Nothing was checked" + Dash + "AbuseIPDB didn't accept the saved key";
     public const string AbuseKeyNotAKey = "The AbuseIPDB key couldn't be saved" + Dash + "that isn't an API key";
-    public const string AbuseKeySaveFailed = "The AbuseIPDB key couldn't be saved. Please try again or contact the Infra Team.";
+    public const string AbuseKeySaveFailed = "The AbuseIPDB key couldn't be saved." + TryAgain;
     public const string AbuseKeyUnavailable = "The AbuseIPDB key couldn't be read. Allow access to it if asked, then try again.";
-    public const string AbuseKeyUnreadable = "The AbuseIPDB key couldn't be read. Please try again or contact the Infra Team.";
+    public const string AbuseKeyUnreadable = "The AbuseIPDB key couldn't be read." + TryAgain;
     public const string AbuseKeyRejected = "AbuseIPDB didn't accept the key. Check it in your AbuseIPDB account, then try again.";
     public const string AbuseOffline = "AbuseIPDB couldn't be reached. Check the network connection, then try again.";
-    public const string AbuseCheckFailed = "The AbuseIPDB check couldn't be completed. Please try again or contact the Infra Team.";
-    public const string AbuseAnswerUnreadable = "AbuseIPDB's answer couldn't be read. Please try again or contact the Infra Team.";
+    public const string AbuseCheckFailed = "The AbuseIPDB check couldn't be completed." + TryAgain;
+    public const string AbuseAnswerUnreadable = "AbuseIPDB's answer couldn't be read." + TryAgain;
 
     // Settings page: exceptions
     public const string ExceptionsTitle = "Exceptions";
@@ -287,7 +301,7 @@ public static partial class AppText
     public const string ExceptionsEmpty = "No exceptions yet.";
     public const string ExceptionInvalid = "Enter a network such as 203.0.113.0/24 or an address such as 203.0.113.7.";
     public const string ExceptionsUnreadableWarning = "The saved list couldn't be read. No feed is written until you save a new one.";
-    public const string ExceptionsSaveFailed = "The exceptions couldn't be saved. Please try again or contact the Infra Team.";
+    public const string ExceptionsSaveFailed = "The exceptions couldn't be saved." + TryAgainOnSettings;
 
     // API token dialog
     public const string TokenFirstTitle = "Enter API token";
@@ -300,7 +314,7 @@ public static partial class AppText
     public const string TokenBody = TokenFirstSentence + " " + TokenResetBody;
     public const string ShowToken = "Show token";
     public const string SaveToken = "Save token";
-    public const string TokenSaveFailed = "The API token couldn't be saved. Please try again or contact the Infra Team.";
+    public const string TokenSaveFailed = "The API token couldn't be saved." + TryAgain;
 
     // AbuseIPDB key dialog: the first ask, and the ask after AbuseIPDB refused the saved key
     public const string AbuseKeyFirstTitle = "Enter AbuseIPDB key";
@@ -337,16 +351,16 @@ public static partial class AppText
     private const string EarlierFolderStaysTail = " already written to the earlier export folder stay there and aren't updated";
     // One Save covers the options and the exceptions; when one part fails, the line says which
     public const string SettingsAndExceptionsSaveFailed =
-        "The settings and exceptions couldn't be saved. Please try again or contact the Infra Team.";
+        "The settings and exceptions couldn't be saved." + TryAgainOnSettings;
     public const string SettingsSavedExceptionsFailed =
-        SettingsSaved + Dash + "the exceptions couldn't be saved. Please try again or contact the Infra Team.";
+        SettingsSaved + Dash + "the exceptions couldn't be saved." + TryAgainOnSettings;
     public const string SettingsSavedFolderChangedExceptionsFailed =
         SettingsSavedExceptionsFailed + " Feeds" + EarlierFolderStaysTail + ".";
     // Nothing is saved, the options included, so the line says why rather than leaving it to the Exceptions tab
     public const string SaveStoppedByNetwork =
         "Nothing was saved: the network typed on the " + SettingsTabExceptions + " tab can't be added.";
     public const string WholeNumberRequired = "Enter whole numbers only.";
-    public const string FolderPickerFailed = "The folder picker couldn't be opened. Please try again or contact the Infra Team.";
+    public const string FolderPickerFailed = "The folder picker couldn't be opened." + TryAgainOnSettings;
     public const string TokenSavedStatus = "An IPinfo API token is saved on this computer";
     public const string NoTokenStatus = "No IPinfo API token is saved";
     public const string AbuseKeySavedStatus = "An AbuseIPDB key is saved on this computer";
@@ -357,11 +371,11 @@ public static partial class AppText
     public const string AbuseUnavailableDetail = "The app data folder couldn't be created";
     public const string KeysBusy = "Nothing was changed" + Dash + "wait until the current task ends";
     public const string TokenSaved = "API token saved";
-    public const string TokenClearFailed = "The API token couldn't be removed. Please try again or contact the Infra Team.";
+    public const string TokenClearFailed = "The API token couldn't be removed." + TryAgain;
     public const string TokenRemovedNoNew = "API token removed" + Dash + "no new token was entered";
     public const string AbuseKeySaved = "AbuseIPDB key saved";
     public const string AbuseKeyRemoved = "AbuseIPDB key removed";
-    public const string AbuseKeyRemoveFailed = "The AbuseIPDB key couldn't be removed. Please try again or contact the Infra Team.";
+    public const string AbuseKeyRemoveFailed = "The AbuseIPDB key couldn't be removed." + TryAgain;
 
     // Settings page: the Remove key confirmation and the Set key prompt
     public const string AbuseKeyRemoveTitle = "Remove AbuseIPDB key?";
@@ -389,12 +403,12 @@ public static partial class AppText
     public const string RefreshAllHeader = "Refresh all";
     public const string RefreshAllOnTimer = "Refresh all while the app is open";
     public const string RefreshAllEveryHoursLabel = "Hours between refreshes";
-    public const string RefreshAllTimerCaption = "Runs one interval after the app opens, this setting is saved or the last refresh ends";
+    public const string RefreshAllTimerCaption = "Runs one interval after the app opens, this is turned on or the last refresh ends";
     public const string ChooseAddressFamily = "Choose at least one address family.";
     public const string EnterBothPrefixes = "Enter both prefix lengths.";
-    public const string EnterKeepDays = "Enter the number of days to keep an address.";
+    public const string EnterKeepDays = "Enter the number of days of listings in the feed.";
     public const string EnterRefreshAllHours = "Enter the number of hours between refreshes.";
-    public const string SettingsSaveFailed = "The settings couldn't be saved. Please try again or contact the Infra Team.";
+    public const string SettingsSaveFailed = "The settings couldn't be saved." + TryAgainOnSettings;
 
     // Close while the dataset is updating
     public const string CloseBusyTitle = "Cancel the update?";
@@ -411,6 +425,12 @@ public static partial class AppText
     public const string CloseAbuseDownloadBody = "AbuseIPDB Blacklist is still downloading. Closing " + AppInfo.Name + " stops a download AbuseIPDB hasn't answered yet, which can still count as one of today's downloads; an answer already received is added to the rolling list first. Then the application closes.";
     public const string CloseAbuseWorkBody = "AbuseIPDB Blacklist is still working on the list or the feed. Closing " + AppInfo.Name + " waits for it to finish and then closes the application.";
     public const string CloseAbuseWorkButton = "Stop and close";
+
+    // About box. The address shown is the page's own, so the box can't show one address and open another
+    public const string AboutReportText = "To report a problem, " + OpenAnIssue + ":";
+    public static string AboutIssuesAddress { get; } = WebPage.GitHubIssues.Uri.Host + WebPage.GitHubIssues.Uri.AbsolutePath;
+    public const string AboutIssuesCaution = "Issues are public, so leave out your API token, your API key, Blob Storage links, screenshots of the Settings page and anything else you wouldn't publish.";
+    public const string OpenInBrowser = "Open in browser";
 
     // Help dialog
     public const string HelpTokenHeading = "1. API token";
@@ -462,7 +482,7 @@ public static partial class AppText
     public const string AbuseDownloadKeyReplaceCancelled = "Nothing was downloaded" + Dash + "AbuseIPDB didn't accept the saved key";
 
     public const string AbuseListCleared = "AbuseIPDB list cleared";
-    public const string AbuseListClearFailed = "The AbuseIPDB list couldn't be cleared. Please try again or contact the Infra Team.";
+    public const string AbuseListClearFailed = "The AbuseIPDB list couldn't be cleared." + TryAgain;
 
     // The new addresses dialog: its Copy button, and the line under its list when the copy fails (Close is the shared one)
     public const string NewAddressesCopy = "Copy";
@@ -473,7 +493,7 @@ public static partial class AppText
     public const string NewAddressesTooltip = "Show the addresses the last download added";
     public const string NewAddressesTitle = "New addresses";
     public const string NewAddressNoReportTime = "Unknown";
-    public const string AbuseNewAddressesNotShown = "The new addresses couldn't be shown. Please try again or contact the Infra Team.";
+    public const string AbuseNewAddressesNotShown = "The new addresses couldn't be shown." + TryAgain;
     public const string AbuseNewAddressesBusy = "The new addresses weren't shown" + Dash + "press New addresses again when the current task ends";
 
     // Clear list and Retire feed when another task holds the work gate at the moment their question would show
@@ -484,7 +504,7 @@ public static partial class AppText
     // The rolling list's unusable states, shown on their own and before what a download, a write or a grouping did
     private const string AbuseListNewer = "The AbuseIPDB list was made by a newer version of " + AppInfo.Name + ", so it can't be used.";
     private const string AbuseListUnreadable = "The AbuseIPDB list couldn't be read. Clear the list to start again.";
-    private const string AbuseListReadFailed = "The AbuseIPDB list couldn't be read now. Please try again or contact the Infra Team.";
+    private const string AbuseListReadFailed = "The AbuseIPDB list couldn't be read now." + TryAgain;
     // Only for a download refused before anything was sent: a list that is newer, unreadable or can't be saved can
     // also come back after the request was sent and counted, so those lines don't say it
     private const string NothingSent = " Nothing was sent.";
@@ -514,16 +534,16 @@ public static partial class AppText
     public const string CloudSourcePickGone =
         "Refresh all updated the ranges and the selection is gone. Choose again, then choose Check ranges.";
     public const string GoogleCloudLoadOffline = "The Google Cloud ranges couldn't be loaded. Check the network connection, then try again.";
-    public const string GoogleCloudLoadFailed = "The Google Cloud ranges couldn't be loaded. Please try again or contact the Infra Team.";
+    public const string GoogleCloudLoadFailed = "The Google Cloud ranges couldn't be loaded." + TryAgain;
     public const string GoogleCloudLoadUnreadable = "The Google Cloud ranges couldn't be read.";
     public const string CloudNoDataset = "No dataset has been downloaded yet. Choose " + UpdateDatasetEllipsis + UnderDatasetStatus + " before writing a feed.";
     public const string GoogleCloudNothingSelected = "No ranges match this region.";
-    public const string CloudCheckFailed = "The ranges couldn't be checked. Please try again or contact the Infra Team.";
+    public const string CloudCheckFailed = "The ranges couldn't be checked." + TryAgain;
     public const string CloudPickGone =
         "The ranges couldn't be checked. The selection is no longer in the provider's file. Choose again, then choose Check ranges.";
     public const string CloudSettingsChanged = "The feed couldn't be written. The settings changed after the ranges were checked. Choose Check ranges again.";
     public const string CloudDatasetChanged = "The feed couldn't be written. The dataset changed after the ranges were checked. Choose Check ranges again.";
-    public const string CloudWriteFailed = "The feed couldn't be written. Please try again or contact the Infra Team.";
+    public const string CloudWriteFailed = "The feed couldn't be written." + TryAgain;
     public const string CloudLargeRangesBusy = "The feed wasn't written" + Dash + "press Write feed again when the current task ends";
 
     /// <summary>
@@ -549,7 +569,7 @@ public static partial class AppText
     public const string AzureEmptyInitial = "Choose a service and a region, then choose Check ranges.";
     public const string AzureLoading = "Loading Azure service tags" + Ellipsis;
     public const string AzureLoadOffline = "The Azure service tags couldn't be loaded. Check the network connection, then try again.";
-    public const string AzureLoadFailed = "The Azure service tags couldn't be loaded. Please try again or contact the Infra Team.";
+    public const string AzureLoadFailed = "The Azure service tags couldn't be loaded." + TryAgain;
     public const string AzureLoadUnreadable = "The Azure service tags couldn't be read.";
     public const string AzureNothingSelected = "No ranges are listed for this service tag.";
     public const string AzureStatusUnavailable = "No Azure service tags are available.";
@@ -561,7 +581,7 @@ public static partial class AppText
     public const string AwsEmptyInitial = "Choose a service and a region, then choose Check ranges.";
     public const string AwsLoading = "Loading AWS IP ranges" + Ellipsis;
     public const string AwsLoadOffline = "The AWS IP ranges couldn't be loaded. Check the network connection, then try again.";
-    public const string AwsLoadFailed = "The AWS IP ranges couldn't be loaded. Please try again or contact the Infra Team.";
+    public const string AwsLoadFailed = "The AWS IP ranges couldn't be loaded." + TryAgain;
     public const string AwsLoadUnreadable = "The AWS IP ranges couldn't be read.";
     public const string AwsNothingSelected = "No ranges are listed for this service and region.";
     public const string AwsStatusUnavailable = "No AWS IP ranges are available.";
@@ -695,7 +715,7 @@ public static partial class AppText
     public static string SettingsAndExceptionsSavedFolderChanged(int count) => SettingsAndExceptionsSaved(count) + Dash + EarlierFolderStays;
 
     public static string ExceptionsSavedSettingsFailed(int count) =>
-        ExceptionsSaved(count) + Dash + "the settings couldn't be saved. Please try again or contact the Infra Team.";
+        ExceptionsSaved(count) + Dash + "the settings couldn't be saved." + TryAgainOnSettings;
 
     public static string CheckAbuseTooltip =>
         "Send the address to AbuseIPDB for its score over the last " + Count(AbuseIpDbLimits.CheckMaxAgeInDays, "day", "days");
@@ -1020,11 +1040,11 @@ public static partial class AppText
         AbuseIpDbFailure.LimitReached => "No downloads are left today." + NothingSent + " Please try again "
             + (at is { } time ? "after " + UtcMinute(time) + "." : "later."),
         AbuseIpDbFailure.Offline => AbuseOffline,
-        AbuseIpDbFailure.ServiceError => "The blacklist couldn't be downloaded. Please try again or contact the Infra Team.",
+        AbuseIpDbFailure.ServiceError => "The blacklist couldn't be downloaded." + TryAgain,
         AbuseIpDbFailure.BadResponse => "AbuseIPDB's answer couldn't be read, so nothing was added. It still counts as one of today's downloads.",
         AbuseIpDbFailure.ListNewer => AbuseListNewer,
         AbuseIpDbFailure.ListUnreadable => AbuseListUnreadable,
-        AbuseIpDbFailure.StorageError => "The AbuseIPDB list couldn't be read or saved. Please try again or contact the Infra Team.",
+        AbuseIpDbFailure.StorageError => "The AbuseIPDB list couldn't be read or saved." + TryAgain,
         AbuseIpDbFailure.ClockWrong => "The blacklist wasn't added, because this computer's clock is more than " + ClockDifference
             + " from AbuseIPDB's. Correct the clock, then try again. The download still counts.",
         AbuseIpDbFailure.DiskNearlyFull => "There isn't enough free space for the blacklist. Free some space, then try again." + NothingSent,
@@ -1129,8 +1149,6 @@ public static partial class AppText
         };
     }
 
-    private const string TryAgain = " Please try again or contact the Infra Team.";
-
     // The files a failed write or empty had already replaced, or nothing when it had replaced none; name gives each
     // file's name in the line, its feed file name unless the caller says otherwise
     private static string DoneBeforeFailure(IReadOnlyList<string> files, string verb, Func<string, string>? name = null) =>
@@ -1173,7 +1191,7 @@ public static partial class AppText
         AbuseNetworksFailure.StorageError => AbuseListReadFailed,
         AbuseNetworksFailure.NoDownload => "Nothing was grouped" + Dash + "download the blacklist first",
         AbuseNetworksFailure.NoDataset => "Update the IPinfo dataset to group the addresses by network.",
-        AbuseNetworksFailure.LookupFailed => "The addresses couldn't be grouped. Please try again or contact the Infra Team.",
+        AbuseNetworksFailure.LookupFailed => "The addresses couldn't be grouped." + TryAgain,
         AbuseNetworksFailure.DatasetChanged => "The dataset changed while the addresses were grouped. Please try again.",
         AbuseNetworksFailure.ClockWrong => "The networks weren't grouped, because this computer's clock is more than "
             + ClockDifference + " behind the last download. Correct the clock.",

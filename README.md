@@ -85,7 +85,9 @@ Download the file for your platform from the [latest release](https://github.com
 - **Windows:** `PoorMansFeed-{version}-win-x64.exe`, a single-file app. Run it directly.
 - **macOS:** `PoorMansFeed-{version}-osx-arm64.zip`, which holds `PoorMansFeed.app`. Unzip it, move the app to Applications and open it.
 
-Each release also has `SHA256SUMS.txt`, the SHA-256 of each file, so you can check a download before you run it. On macOS, `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` in the download folder checks the files you have. On Windows, compare the output of `Get-FileHash <file>` in PowerShell with the line for that file.
+Each release from 1.4.3 on also has `SHA256SUMS.txt`, the SHA-256 of each file, so you can check a download before you run it. On macOS, `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` in the download folder checks the files you have. On Windows, compare the output of `Get-FileHash <file>` in PowerShell with the line for that file.
+
+The downloads of the releases before 1.4.3 were removed on 1 January 2027. Their release notes and source are still there.
 
 Neither build is code signed (see [Code signing policy](#code-signing-policy)), so Windows and macOS warn, or block, the first time you open each new version. [Opening the app the first time](#opening-the-app-the-first-time) shows how to get past them.
 
@@ -126,7 +128,7 @@ I'm the poor man in PoorMansFeed. I build it in my own time, and I don't have th
 
 So that you can still check what you download:
 
-- Each release lists the SHA-256 of every file in `SHA256SUMS.txt` (see [Installing](#installing)).
+- Each release from 1.4.3 on lists the SHA-256 of every file in `SHA256SUMS.txt` (see [Installing](#installing)).
 - Each release's source is the commit its tag points to in this repository, so you can read it and build it yourself (see [BUILDING.md](BUILDING.md)).
 
 The SignPath Foundation signs open-source Windows apps for free, for projects with some track record. I'll apply once PoorMansFeed has one, and this section will say so if the Windows builds become signed.
